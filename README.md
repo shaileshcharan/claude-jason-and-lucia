@@ -2,6 +2,8 @@
 
 Hold **Ctrl + Shift** to speak and release to send. Double-tap the same shortcut to snip a region silently. The draggable bar has a microphone, a region screenshot tool, search, settings and close. Click Lucia’s name or logo after a capture to see what she read and the suggested actions.
 
+[Three-minute live demo and voice command guide](docs/lucia-showcase.md)
+
 ## Start
 
 ```powershell
