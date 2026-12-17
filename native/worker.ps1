@@ -154,12 +154,27 @@ function Invoke-Request($request) {
             }
             return @{ names = @($names) }
         }
+        'volume' {
+            return [Desktop]::AdjustVolume([int]$request.delta, [bool]($FixturePid -or $request.preview))
+        }
         'desktop' {
             if (!$FixturePid) { (New-Object -ComObject Shell.Application).MinimizeAll() }
             return 'Desktop'
         }
-        { $_ -in 'chrome','youtube' } {
-            $url = if ($request.op -eq 'youtube') { 'https://www.youtube.com/' } else { 'chrome://newtab/' }
+        { $_ -in 'chrome','youtube','google','video','music' } {
+            $query = [string]$request.query
+            if ($query.Length -gt 512) { throw 'Try a shorter search.' }
+            $encoded = [Uri]::EscapeDataString($query)
+            $url = switch ($request.op) {
+                'chrome' { 'chrome://newtab/' }
+                'youtube' { 'https://www.youtube.com/' }
+                'google' { "https://www.google.com/search?q=$encoded" }
+                'video' { "https://www.youtube.com/results?search_query=$encoded" }
+                'music' {
+                    if (!$query) { 'https://music.youtube.com/playlist?list=LM' }
+                    else { "https://music.youtube.com/search?q=$encoded" }
+                }
+            }
             if (!$FixturePid) {
                 $chrome = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) |
                     Where-Object { $_ } | ForEach-Object { Join-Path $_ 'Google\Chrome\Application\chrome.exe' } |
@@ -168,6 +183,13 @@ function Invoke-Request($request) {
                 Start-Process -FilePath $chrome -ArgumentList $url
             }
             return $url
+        }
+        'media-result' {
+            if ($FixturePid) { return 'opened' }
+            $target = Get-Target @{ block = $request.block }
+            if ($target.blocked -or $target.app -ne 'chrome') { return 'waiting' }
+            try { return [Desktop]::MediaResult([IntPtr]$target.handle, $request.url, [bool]$request.preview) }
+            catch { return 'loading' }
         }
         'probe' {
             $sample = New-Object Drawing.Bitmap(620, 160)

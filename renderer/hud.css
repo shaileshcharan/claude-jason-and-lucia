@@ -69,20 +69,24 @@ main {
   margin: 10px 14px 18px;
   padding: 12px 14px 14px;
   border-radius: var(--radius);
-  background: var(--paint, var(--glass));
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    0 18px 50px -12px rgba(8, 4, 18, 0.65),
-    0 2px 8px rgba(8, 4, 18, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(28px) saturate(170%);
+  background: linear-gradient(#100d1966, #100d1966), var(--paint, #20192d);
+  border: 0;
+  box-shadow: 0 3px 9px -3px #23152d42;
   animation: arrive 0.22s cubic-bezier(0.2, 0.9, 0.25, 1.15);
 }
-main.lit {
-  background: transparent;
+/* A continuous undercoat prevents text and sharp bright/dark desktop
+   boundaries from bleeding through the refracted edge. */
+main::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px #e4c8f521, inset 0 1px 0 #f1dfff22;
+  pointer-events: none;
 }
 main > canvas.lens {
   opacity: var(--opacity, .92);
+  clip-path: inset(0 round var(--radius));
   position: absolute;
   inset: 0;
   width: 100%;
@@ -101,7 +105,7 @@ main > canvas.lens {
 /* Scan pulse (0.5 s) and listening halo: the one signature moment. */
 .halo {
   position: absolute;
-  inset: -1.5px;
+  inset: 0;
   border-radius: inherit;
   padding: 1.5px;
   pointer-events: none;
@@ -122,7 +126,7 @@ main.scanning .halo {
 }
 main.listening .halo {
   opacity: 1;
-  inset: -3px;
+  inset: 0;
   padding: 3px;
   background: conic-gradient(from var(--sweep), var(--violet), var(--magenta), var(--ember), #ff9a5b, var(--violet));
   animation: listen 2.4s linear infinite;

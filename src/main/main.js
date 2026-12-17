@@ -22,6 +22,7 @@ let store, agent, worker, voice, ears, hud, snipWin, tray;
 const pins = new Map(); // audit entry id -> BrowserWindow
 let quitting = false;
 let shown = false;
+let previousView;
 let hudFocusable = false;
 
 // Electron's setFocusable(false) also deactivates the window and toggles its taskbar entry,
@@ -94,6 +95,7 @@ function fitHud(height) {
 const ui = {
   show(view, { focus = false, atCursor = false } = {}) {
     if (!hud || hud.isDestroyed()) return;
+    if (view.mode !== "listening") previousView = { view, focus };
     hudWidth = ["capture", "welcome", "scanning", "listening"].includes(view.mode) ? 388 : 560;
     const s = store.settings;
     hud.webContents.send("view", { ...view, glass: s.glass, optics: s.optics, speak: s.speak, simulateMode: s.simulate });
@@ -105,6 +107,10 @@ const ui = {
     } else if (!hud.isVisible() || hud.isMinimized()) hud.showInactive();
     hud.setAlwaysOnTop(true, "screen-saver");
     shown = true;
+  },
+  restore() {
+    if (previousView) ui.show(previousView.view, { focus: previousView.focus });
+    else ui.hide();
   },
   stream(text) {
     hud?.webContents.send("stream", text);
@@ -122,6 +128,7 @@ const ui = {
       setHudFocusable(false);
     }
     shown = false;
+    previousView = null;
   },
   async snip(target) {
     if (snipWin && !snipWin.isDestroyed()) snipWin.close();
@@ -192,11 +199,12 @@ function startWorker() {
     timeout: 20000,
     onEvent(event, message) {
       if (event === "ready") return readyResolve?.();
-      if (event === "tap") return agent.onTap(message.handle);
-      if (event === "interrupt") return agent.interrupt();
-      if (event === "discard") return agent.discardTap();
+      if (event === "press" && !snipWin) return agent.onPress(message.handle);
+      if (event === "release") return agent.onRelease(message.duration);
+      if (event === "discard") return agent.onRelease(0, true);
       if (event === "hotkey-error") return ui.show({ mode: "error", text: "Ctrl + Shift could not be registered. Restart Lucia." });
       if (event === "exit" && !quitting) {
+        agent?.cancel();
         console.error("Windows worker exited; restarting.");
         setTimeout(startWorker, 800);
       }
@@ -310,7 +318,7 @@ async function handle(event, message = {}) {
       return agent.showCapture();
     }
     case "test-voice":
-      speaker("Hi, I'm Lucía. Double-tap Control Shift to talk to me.", message);
+      speaker("Hi, I'm Lucía. Hold Control Shift to talk to me.", message);
       return;
     case "clear-history":
       store.clearHistory();
@@ -345,7 +353,7 @@ async function start() {
   }
   const image = nativeImage.createFromPath(ICON).resize({ width: 32, height: 32 });
   tray = new Tray(image);
-  tray.setToolTip("Lucia · tap Ctrl + Shift");
+  tray.setToolTip("Lucia · Hold Ctrl + Shift to speak · Double-tap to snip");
   const menu = () =>
     Menu.buildFromTemplate([
       { label: "Show Lucia", click: () => agent.showCapture() },
@@ -359,7 +367,7 @@ async function start() {
     ]);
   tray.setContextMenu(menu());
   tray.on("click", () => agent.showCapture());
-  globalShortcut.register("Control+Shift+Space", () => agent.act("history"));
+  globalShortcut.register("Control+Shift+Space", () => { agent.onRelease(0, true); agent.act("history"); });
   await ready;
   if (!TEST) agent.showCapture();
 }

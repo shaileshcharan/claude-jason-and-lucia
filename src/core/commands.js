@@ -1,9 +1,13 @@
 "use strict";
 // Keep desktop commands explicit. Never pass a transcript to the shell.
 
+const { navigation } = require("./navigation");
+
 const LANGS = "telugu|hindi|tamil|kannada|malayalam|marathi|bengali|gujarati|punjabi|urdu|spanish|french|german|italian|portuguese|japanese|korean|chinese|mandarin|arabic|russian|turkish|dutch|english";
 
 function parseCommand(raw) {
+  const action = navigation(raw);
+  if (action) return action;
   const text = String(raw || "")
     .toLowerCase()
     .replace(/’/g, "'")
@@ -15,10 +19,6 @@ function parseCommand(raw) {
   const request = text
     .replace(/^(?:(?:can|could|would) you |please |i (?:want|need) you to |hey |okay )+/, "")
     .replace(/\bplease\s*/g, "").trim();
-  const launch = request.replace(/ (?:and |but )?(?:do not|don't|dont|without|not) (?:play|playing|start)(?: any)? (?:music|videos?)$/, "").replace(/ for me$/, "");
-  if (/^(?:go (?:back )?to|show|take me to|switch to|open) (?:(?:my|the) )?desktop$/.test(launch)) return { action: "desktop" };
-  if (/^(?:open|launch|start)(?: up)? (?:google )?chrome$/.test(launch)) return { action: "chrome" };
-  if (/^(?:open|launch|go to|take me to)(?: up)? (?:(?:google )?chrome (?:and |then )*(?:open |go to )?)?(?:you ?tube|y ?t|why tee)(?: (?:in|on) (?:google )?chrome)?$/.test(launch)) return { action: "youtube" };
   if (/^(?:what(?:'s| is) running|what do i have open|show my open tabs|list all my tabs)$/.test(request)) return { action: "workspace" };
   if (/^(?:what|which|show|list|tell me)\b.*\b(?:tabs?|apps?|applications?|windows?)\b.*\b(?:running|open|active)\b|^(?:show|list) (?:my |the |all )*(?:open |running )?(?:apps|applications|tabs|windows)$/.test(request)) return { action: "workspace" };
   if (/^(?:what(?:'s| is) (?:currently )?(?:running )?on (?:my |the )?screen|what (?:do|can) you see)$/.test(request)) return { action: "screen" };
@@ -43,7 +43,7 @@ function parseCommand(raw) {
   if (/\bpin\b/.test(text)) return { action: "pin" };
   if (/\bcopy\b/.test(text)) return { action: "copy" };
   if (/\b(read (?:it |this )?(?:aloud|out)|read it)\b/.test(text)) return { action: "read" };
-  if ((m = text.match(/^(?:search|find|where (?:was|is|did i see))\s+(?:for\s+)?(.+)/))) return { action: "search", query: m[1] };
+  if ((m = text.match(/^(?:search (?:my )?(?:history|captures|screenshots|memory)|find|where (?:was|is|did i see))\s+(?:for\s+)?(.+)/))) return { action: "search", query: m[1] };
   if (/\b(snip|crop|region|select)\b/.test(text)) return { action: "snip" };
   return { action: "ask", question: String(raw).trim() };
 }

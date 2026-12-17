@@ -45,17 +45,15 @@ test("capture and crop stay silent, including when speech is enabled", async () 
   assert.equal(events.at(-1), "interrupt");
 });
 
-test("two taps start and two stop, a single tap during recording does not end it", async t => {
+test("push to talk keeps the full request until release", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { agent, events } = harness();
-  const press = () => { agent.interrupt(); agent.onTap(10); };
-  press(); press();
+  agent.onPress(10);
   const session = agent.listening.session;
-  press();
   t.mock.timers.tick(18000);
   assert.equal(agent.listening.session, session);
   assert.ok(!events.includes("stop"));
-  press(); press();
+  agent.onRelease(18000);
   assert.equal(events.filter(e => e === "stop").length, 1);
   await agent.onHeard("Open Google Chrome and open YouTube, but don't play music", session);
   assert.equal(agent.listening, null);
@@ -71,6 +69,7 @@ test("cancel and session IDs prevent stale voice commands", async () => {
   agent.toggleVoice();
   await agent.onHeard("Go to desktop", session);
   assert.ok(!events.includes("desktop"));
+  agent.toggleVoice();
   await agent.onHeard("Go to desktop", agent.listening.session);
   assert.deepEqual(events.slice(-2), ["desktop", "hide"]);
 });
@@ -97,8 +96,47 @@ test("a single press during speech stops playback without a second capture", t =
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { agent, events } = harness();
   agent.speaker.stop = () => { events.push("silenced"); return true; };
-  agent.interrupt();
-  agent.onTap(10);
+  agent.onPress(10);
+  agent.onRelease(90);
   t.mock.timers.tick(500);
-  assert.deepEqual(events, ["silenced"]);
+  assert.deepEqual(events, ["silenced", "start", "cancel"]);
+});
+
+test("double tap snips, other shortcuts cancel, neither sends any audio", async () => {
+  const { agent, events } = harness();
+  agent.snip = h => events.push("snip " + h);
+  agent.onPress(17);
+  agent.onRelease(75);
+  agent.onPress(17);
+  agent.onRelease(88);
+  agent.onPress(17);
+  agent.onRelease(350, true);
+  assert.equal(agent.listening, null);
+  assert.equal(events.filter(e => e === "snip 17").length, 1);
+  assert.equal(events.filter(e => e === "cancel").length, 3);
+  assert.ok(!events.includes("stop"));
+});
+
+test("the full desktop request launches Chrome with YouTube before minimizing", async () => {
+  const { agent, events } = harness();
+  agent.onPress(10);
+  const id = agent.listening.session;
+  agent.onRelease(4000);
+  await agent.onHeard("Open Chrome, open YouTube, and go to desktop.", id);
+  assert.deepEqual(events.slice(-3), ["youtube", "desktop", "hide"]);
+});
+
+test("a fresh hold can supersede a pending transcription", async () => {
+  const { agent, events } = harness();
+  agent.onPress(10);
+  const first = agent.listening.session;
+  agent.onRelease(900);
+  agent.onPress(10);
+  const second = agent.listening.session;
+  assert.notEqual(first, second);
+  agent.onRelease(1300);
+  await agent.onHeard("Go to desktop", first);
+  await agent.onHeard("open chrome", second);
+  assert.ok(!events.includes("desktop"));
+  assert.ok(events.includes("chrome"));
 });

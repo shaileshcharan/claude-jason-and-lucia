@@ -85,15 +85,15 @@ function add(element) {
         unit: Math.min(height, 75) / 120, bodyX: 0, bevel: 18, shadow: 0, shadowSoftness: 2, shadowOffset: 0,
         strength: (settings.light ?? 44) / 100,
         color: primary ? [0.97, 0.9, 0.99] : [0.1, 0.08, 0.14],
-        surface: [0.1, 0.08, 0.13], edgeClear: 0.5,
-        border: [1, 1, 1], borderAlpha: (settings.rim ?? 40) / 100, borderWidth: 1, cursorLight: true,
+        surface: [0.1, 0.08, 0.13], edgeClear: 0.12,
+        border: [0.82, 0.68, 0.9], borderAlpha: (settings.rim ?? 40) / 220, borderWidth: 1, cursorLight: true,
         refraction: {
           paint: (ctx) => paint(ctx, width, height, primary),
           refract: (settings.bend ?? 11) / 2, magnify: 0.02, dispersion: 0.03, blurCenter: 0, blurEdge: 1,
           frost: isButton ? 0.22 : 0.46, blur: settings.blur ?? 6,
           bezel: { depth: Math.min(18, radius), bend: settings.bend ?? 11, split: (settings.split ?? 12) / 100, shine: (settings.light ?? 44) / 100 },
         },
-        tune: { saturation: 1.35, rim: (settings.rim ?? 40) / 40 },
+        tune: { saturation: 1.35, rim: (settings.rim ?? 40) / 85 },
       };
     },
   };

@@ -1,6 +1,6 @@
 # Lucía — ambient, screen-aware second brain for Windows
 
-Press **Ctrl + Shift** once to capture the active window silently. The draggable bar has a microphone, a region screenshot tool, search, settings and close. Click Lucia’s name or logo after a capture to see what she read and the suggested actions.
+Hold **Ctrl + Shift** to speak and release to send. Double-tap the same shortcut to snip a region silently. The draggable bar has a microphone, a region screenshot tool, search, settings and close. Click Lucia’s name or logo after a capture to see what she read and the suggested actions.
 
 ## Start
 
@@ -20,8 +20,8 @@ For the local model, install [Ollama](https://ollama.com) and pull `llama3.1:8b`
 
 | Gesture | What happens |
 |---|---|
-| Tap **Ctrl + Shift** | Interrupt speech immediately. When idle, silently capture the foreground window. |
-| Double-tap **Ctrl + Shift** | Start listening. Double-tap again to finish and process the entire request. Pauses do not end recording. |
+| Hold **Ctrl + Shift** | Interrupt speech and start listening. Release either key to process the complete request. |
+| Double-tap **Ctrl + Shift** | Tap twice quickly, then drag a rectangle over the area to capture. |
 | Microphone / stop | Start or finish recording with the same toggle |
 | Screenshot | Drag a rectangle in the foreground window. Esc cancels. |
 | Search or **Ctrl + Shift + Space** | Search earlier captures by text or time |
@@ -29,7 +29,19 @@ For the local model, install [Ollama](https://ollama.com) and pull `llama3.1:8b`
 | **Esc** or × | Hide the bar and discard any recording. Esc works while the bar has focus. |
 | Tray menu | Open the concept graph, audit trail, settings or pause capture |
 
-Try “open Google Chrome”, “open YouTube”, “go to desktop”, “what tabs are open?” or “what’s on my screen?”. Navigation uses fixed Windows actions. YouTube opens its homepage in Chrome without selecting a video.
+## Voice commands
+
+| Say | Result |
+|---|---|
+| “Open Chrome, open YouTube and go to desktop” | Launch Chrome directly on YouTube, then minimize the windows. |
+| “Search for C++ tutorials” | Search Google in Chrome. Use “search my captures for…” for local history. |
+| “Open YouTube and type AI” | Search YouTube in Chrome and activate the first accessible regular video. |
+| “Play music” | Use the Play button on your YouTube Music Liked Music playlist. |
+| “Play jazz on YouTube Music” | Search for jazz and play a matching result. |
+| “Increase the sound” / “Decrease the sound” | Adjust the default Windows playback volume by five percentage points, preserving mute. |
+| “What tabs are open?” / “What’s on my screen?” | List accessible titles or read the active window. |
+
+Keep Chrome in front while Lucia selects a result. Liked Music needs a signed-in YouTube Music account with songs in that playlist. Consent screens, ads, accessibility settings and browser playback restrictions may require your attention. Searches send the requested terms to Google or YouTube. Standalone navigation and volume commands do not capture the screen.
 
 Lucia keeps up to 3,000 redacted text captures on this PC. Linking considers the last 24 captures within two hours. A voice question can use relevant history, a fresh capture and accessible window and browser tab titles. Only the active window or chosen region is read for content. Inactive pages are never opened to inspect them. Windows accessibility support varies by app.
 
@@ -50,7 +62,7 @@ Lucia keeps up to 3,000 redacted text captures on this PC. Linking considers the
 | 11 | Cursor-spawned glass pill with a 0.5 s scan pulse; never steals focus | `src/main/main.js`, `renderer/hud.css` |
 | 12 | Pin-to-screen cards (always on top, draggable) | `pin` in `src/main/main.js` |
 | 13 | Precision region snip | snip overlay in `renderer/hud.js`, `Desktop.Capture(area)` |
-| 14 | Double-tap voice input (local Whisper) | `python/ears.py`, `src/core/commands.js` |
+| 14 | Push-to-talk voice input (local Whisper) | `python/ears.py`, `src/core/commands.js` |
 | 15 | Local PII & secret redaction | `src/core/redact.js` |
 | 16 | App-aware privacy blacklist (password managers, banking, incognito, `.env`, keys) | `Get-Target` in `native/worker.ps1` + your block list |
 | 17 | Local-first fast path | GPU OCR raced against Windows OCR in `native/worker.ps1` |

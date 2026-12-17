@@ -48,6 +48,10 @@ async function main() {
   assert.equal(await lucia.worker.run("youtube"), "https://www.youtube.com/");
   assert.equal(await lucia.worker.run("chrome"), "chrome://newtab/");
   assert.equal(await lucia.worker.run("desktop"), "Desktop");
+  assert.equal(await lucia.worker.run("google", {query:"C++ & AI"}), "https://www.google.com/search?q=C%2B%2B%20%26%20AI");
+  assert.equal(await lucia.worker.run("music"), "https://music.youtube.com/playlist?list=LM");
+  assert.equal(await lucia.worker.run("video", {query:"AI"}), "https://www.youtube.com/results?search_query=AI");
+  ok("fixed Chrome, Google and YouTube destinations");
   hud.webContents.on("console-message", (e) => e.level === "error" && console.error("renderer:", e.message));
   const text = () => hud.webContents.executeJavaScript("document.querySelector('main').innerText");
   const waitFor = async (fn, label, ms = 20000) => {

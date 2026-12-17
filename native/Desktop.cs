@@ -96,6 +96,7 @@ public static class Desktop {
     static readonly KeyObserver observer = OnKey;
     static readonly BlockingCollection<string> events = new BlockingCollection<string>();
     static bool armed, cancelled;
+    static readonly Stopwatch held = new Stopwatch();
     static int modifiers;
     static IntPtr gestureWindow;
 
@@ -103,7 +104,7 @@ public static class Desktop {
 
     static void Emit(string kind) {
         long handle = gestureWindow.ToInt64();
-        events.Add("{\"event\":\"" + kind + "\",\"handle\":" + handle + "}");
+        events.Add("{\"event\":\"" + kind + "\",\"handle\":" + handle + ",\"duration\":" + held.ElapsedMilliseconds + "}");
     }
 
     static int Modifier(int vk) {
@@ -125,6 +126,7 @@ public static class Desktop {
             if (down) modifiers |= mask; else modifiers &= ~mask;
             // Any other key while modifiers are held (Ctrl+Shift+T, Ctrl+Shift+Space…) cancels the gesture.
             if (mask == 0 && modifiers != 0 && down) {
+                if (armed) { armed = false; Emit("discard"); }
                 cancelled = true;
             }
             bool chord = (modifiers & 3) != 0 && (modifiers & 12) != 0;
@@ -132,11 +134,11 @@ public static class Desktop {
                 gestureWindow = GetForegroundWindow();
                 cancelled = Down(18) || Down(91) || Down(92) || Down(1) || Down(2);
                 armed = !cancelled;
-                if (armed) Emit("interrupt");
+                if (armed) { held.Restart(); Emit("press"); }
             } else if (!chord && armed) {
                 armed = false;
                 // A second chord can also be made by keeping one modifier down.
-                Emit(cancelled ? "discard" : "tap");
+                Emit(cancelled ? "discard" : "release");
             }
             if (modifiers == 0) cancelled = false;
         }
@@ -156,7 +158,7 @@ public static class Desktop {
                 timer.Interval = 20;
                 timer.Tick += (sender, args) => {
                     if (!armed || cancelled) return;
-                    if (Down(1) || Down(2)) { cancelled = true; return; }
+                    if (Down(1) || Down(2)) { armed = false; cancelled = true; Emit("discard"); }
                 };
                 timer.Start();
                 System.Windows.Forms.Application.Run();
@@ -190,6 +192,104 @@ public static class Desktop {
             }
         }
         return names.ToArray();
+    }
+
+    // Core Audio COM interfaces must retain the native method order.
+    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+    class DeviceEnumerator {}
+
+    [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDeviceEnumerator {
+        void EnumAudioEndpoints(int flow, int mask, out IntPtr devices);
+        void GetDefaultAudioEndpoint(int flow, int role, out IDevice device);
+    }
+
+    [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IDevice {
+        void Activate(ref Guid iid, int context, IntPtr parameters, [MarshalAs(UnmanagedType.IUnknown)] out object instance);
+    }
+
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IEndpointVolume {
+        void RegisterControlChangeNotify(IntPtr client);
+        void UnregisterControlChangeNotify(IntPtr client);
+        void GetChannelCount(out uint count);
+        void SetMasterVolumeLevel(float db, IntPtr context);
+        void SetMasterVolumeLevelScalar(float level, IntPtr context);
+        void GetMasterVolumeLevel(out float db);
+        void GetMasterVolumeLevelScalar(out float level);
+    }
+
+    public static int AdjustVolume(int delta, bool preview) {
+        if (delta != 5 && delta != -5) throw new ArgumentException("Expected a five point volume adjustment.");
+        var enumerator = (IDeviceEnumerator)new DeviceEnumerator();
+        IDevice speakers = null;
+        object instance = null;
+        try {
+            enumerator.GetDefaultAudioEndpoint(0, 1, out speakers); // render, multimedia
+            Guid iid = typeof(IEndpointVolume).GUID;
+            speakers.Activate(ref iid, 23, IntPtr.Zero, out instance);
+            var volume = (IEndpointVolume)instance;
+            float current;
+            volume.GetMasterVolumeLevelScalar(out current);
+            int next = Math.Max(0, Math.Min(100, (int)Math.Round(current * 100) + delta));
+            if (!preview) volume.SetMasterVolumeLevelScalar(next / 100f, IntPtr.Zero);
+            return next;
+        } finally {
+            if (instance != null) Marshal.ReleaseComObject(instance);
+            if (speakers != null) Marshal.ReleaseComObject(speakers);
+            Marshal.ReleaseComObject(enumerator);
+        }
+    }
+
+    static string ValueOf(AutomationElement element) {
+        object value;
+        return element.TryGetCurrentPattern(ValuePattern.Pattern, out value) ? ((ValuePattern)value).Current.Value : "";
+    }
+
+    // Stay within the active search document and choose only a YouTube watch
+    // link. Skip ads, channel pages, playlists, Shorts and navigation buttons.
+    public static string MediaResult(IntPtr hwnd, string expected, bool preview) {
+        var root = AutomationElement.FromHandle(hwnd);
+        var page = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document));
+        if (page == null) return "loading";
+        var address = ValueOf(page);
+        if (address != expected && !address.StartsWith(expected + "&", StringComparison.Ordinal)) return "waiting";
+        var music = expected.StartsWith("https://music.youtube.com/");
+        bool liked = expected == "https://music.youtube.com/playlist?list=LM";
+        var prefix = music ? "https://music.youtube.com/watch?v=" : "https://www.youtube.com/watch?v=";
+        var controls = page.FindAll(TreeScope.Descendants, new OrCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Hyperlink),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)));
+        if (liked) {
+            foreach (AutomationElement button in controls) {
+                var state = button.Current;
+                if (state.ControlType != ControlType.Button || !state.IsEnabled || state.IsOffscreen) continue;
+                // Exclude the persistent player controls along the bottom.
+                if (state.BoundingRectangle.Top >= page.Current.BoundingRectangle.Bottom - 80) continue;
+                if (!Regex.IsMatch(state.Name, @"^Play( all| playlist| Liked Music)?$", RegexOptions.IgnoreCase)) continue;
+                object play;
+                if (!button.TryGetCurrentPattern(InvokePattern.Pattern, out play)) continue;
+                if (hwnd != GetForegroundWindow() || ValueOf(page) != address) return "changed";
+                if (!preview) ((InvokePattern)play).Invoke();
+                return preview ? "play button" : "opened";
+            }
+            return "playlist unavailable";
+        }
+        foreach (AutomationElement link in controls) {
+            var info = link.Current;
+            if (!info.IsEnabled) continue;
+            string url = ValueOf(link);
+            bool watch = url.StartsWith(prefix, StringComparison.Ordinal) && Regex.IsMatch(url.Substring(prefix.Length), @"^[A-Za-z0-9_-]{11}(&|$)");
+            bool song = music && info.ControlType == ControlType.Button && Regex.IsMatch(info.Name, @"^Play (?!all|next|radio|shuffle|queue|video).+", RegexOptions.IgnoreCase);
+            if (!watch && !song) continue;
+            object invoke;
+            if (!link.TryGetCurrentPattern(InvokePattern.Pattern, out invoke)) continue;
+            if (hwnd != GetForegroundWindow() || ValueOf(page) != address) return "changed";
+            if (!preview) ((InvokePattern)invoke).Invoke();
+            return preview ? (watch ? "video link" : "play button") : "opened";
+        }
+        return "searching";
     }
 
     public static string BrowserInfo(IntPtr window) {

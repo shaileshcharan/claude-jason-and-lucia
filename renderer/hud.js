@@ -78,7 +78,7 @@ function material(name = "frosted", values = {}) {
   document.documentElement.dataset.glass = name;
   main.dataset.optics = JSON.stringify(optics);
   const paint = optics.gradient ? "linear-gradient(" + optics.angle + "deg," + optics.start + "," + optics.end + ")" : optics.start;
-  main.style.setProperty("--paint", paint || "var(--glass)");
+  main.style.setProperty("--paint", paint || "linear-gradient(125deg, #36243e, #1b1723 55%, #31202e)");
   document.documentElement.style.setProperty("--opacity", optics.opacity / 100);
   document.documentElement.style.setProperty("--radius", optics.radius + "px");
   document.documentElement.style.setProperty("--tint", optics.tint);
@@ -149,8 +149,8 @@ function header(v) {
   }
   if (["welcome", "capture", "listening", "scanning"].includes(v.mode)) {
     const recording = v.mode === "listening";
-    icon(recording ? "stop" : "voice", recording ? "Stop and send · double-tap Ctrl + Shift" : "Listen · double-tap Ctrl + Shift", () => act("voice"), recording);
-    icon("snip", "Screenshot a region", () => act("snip"));
+    icon(recording ? "stop" : "voice", recording ? "Release Ctrl + Shift or click to finish" : "Listen · hold Ctrl + Shift", () => act("voice"), recording);
+    icon("snip", "Screenshot a region · double-tap Ctrl + Shift", () => act("snip"));
     icon("history", "Search captures · Ctrl + Shift + Space", () => act("history"));
     icon("settings", "Settings", () => act("settings"));
     if (recording) for (const b of [...nav.children].slice(1)) b.disabled = true;
@@ -232,7 +232,7 @@ const views = {
     const list = el(section, "div", "", "list");
     const render = (items, query) => {
       list.replaceChildren();
-      if (!items.length) el(list, "div", query ? "No capture matches that. Try a word you saw, or a time like “an hour ago”." : "Nothing captured yet. Tap Ctrl + Shift on any window.", "empty");
+      if (!items.length) el(list, "div", query ? "No capture matches that. Try a word you saw, or a time like “an hour ago”." : "Nothing captured yet. Double-tap Ctrl + Shift to snip a region.", "empty");
       for (const it of items) {
         const row = btn(list, "", () => act("open", { id: it.id }), "item");
         const when = el(row, "div", "", "when");

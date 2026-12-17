@@ -109,7 +109,7 @@ test("desktop voice actions use complete requests", () => {
   assert.equal(parseCommand("Go to desktop.").action, "desktop");
   assert.equal(parseCommand("What tabs are open?").action, "workspace");
   assert.equal(parseCommand("What's on my screen?").action, "screen");
-  for (const text of ["don't open YouTube", "open Chrome and then close it", "open YouTube and play music", "open Chrome https://example.org"]) {
+  for (const text of ["don't open YouTube", "open Chrome and then close it", "open Chrome https://example.org"]) {
     assert.equal(parseCommand(text).action, "ask");
   }
 });
@@ -240,4 +240,30 @@ test("fast-path patch works from recovered OCR facts", () => {
   const d = diagnosis(r.facts, text);
   assert.match(d.summary, /KeyError in cart\.py, line 24/);
   assert.match(d.code.code, /item\.get\("price"\)/);
+});
+
+test("voice search and playback keep the query separate from the command", () => {
+  const parse = text => parseCommand(text);
+  assert.deepEqual(parse("search Google for C++ and node.js"), { action: "google", query: "C++ and node.js" });
+  assert.deepEqual(parse("Search for a flight on Google"), { action: "google", query: "a flight" });
+  assert.deepEqual(parse("open YouTube and type AI, and open and click the first video."), { action: "video", query: "AI" });
+  assert.deepEqual(parse("open youtube and search for AI and play the first video"), { action: "video", query: "AI" });
+  assert.deepEqual(parse("Play lo-fi on YouTube Music"), { action: "music", query: "lo-fi" });
+  assert.deepEqual(parse("Play music"), { action: "music" });
+  assert.equal(parse("don't play music").action, "ask");
+  assert.equal(parse("search my captures for shopping").action, "search");
+  assert.equal(parse("open YouTube but do not play music").action, "youtube");
+});
+
+test("liked playlist and volume requests", () => {
+  for (const q of ["Play music", "play my liked songs", "Play some music from YouTube Music", "Play my liked music playlist", "play music from the YouTube Music", "Open YouTube Music and play my liked songs"]) {
+    assert.deepEqual(parseCommand(q), { action: "music" });
+  }
+  for (const q of ["increase the sound", "turn up the volume", "volume up", "make it louder"]) {
+    assert.deepEqual(parseCommand(q), { action: "volume", delta: 5 });
+  }
+  for (const q of ["decrease the sound", "turn the volume down", "lower my volume", "make it quieter"]) {
+    assert.deepEqual(parseCommand(q), { action: "volume", delta: -5 });
+  }
+  assert.equal(parseCommand("don't turn up the volume").action, "ask");
 });

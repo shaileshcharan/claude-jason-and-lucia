@@ -1,4 +1,4 @@
-"""Lucia's offline ears: toggle-to-talk speech recognition with faster-whisper. Free and local.
+"""Lucia's offline ears: push-to-talk speech recognition with faster-whisper. Free and local.
 
 stdin  : {"op": "start", "session": "id"} | {"op": "stop"} | {"op": "cancel"} | {"op": "file", "path": "x.wav"}
 stdout : ready {...} | {"event": "listening"} | {"event": "level", "value": 0.4}
@@ -20,6 +20,8 @@ import sounddevice as sd
 from faster_whisper import WhisperModel
 
 RATE = 16000
+
+
 def load(size):
     for device, compute in (("cuda", "int8_float16"), ("cpu", "int8")):
         try:
@@ -61,7 +63,7 @@ class Recorder:
     def start(self, session):
         self.cancel()
         self.session = session
-        self.stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=1600, callback=self.feed)
+        self.stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=480, callback=self.feed)
         self.stream.start()
         emit("listening", device=DEVICE, session=self.session)
 

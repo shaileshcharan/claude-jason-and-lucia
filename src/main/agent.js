@@ -5,6 +5,8 @@ const { reconstruct } = require("../core/layout");
 const { redact } = require("../core/redact");
 const { route, ACTIONS } = require("../core/router");
 const { search, graph } = require("../core/memory");
+const { NAVIGATION } = require("../core/navigation");
+const { setTimeout: wait } = require("node:timers/promises");
 const { parseCommand } = require("../core/commands");
 const { diagnosis, terminalPatch } = require("../core/fastpath");
 const { firstSentence } = require("../core/speech");
@@ -66,8 +68,7 @@ class Agent {
 
   // ------------------------------------------------------------------ gestures
   interrupt() {
-    this.interrupted = this.speaker.stop?.();
-    if (this.tapTimer) clearTimeout(this.tapTimer);
+    return this.speaker.stop?.();
   }
 
   discardTap() {
@@ -81,53 +82,89 @@ class Agent {
     this.controller.abort();
     if (this.listening) this.ears.cancel();
     this.listening = null;
+    this.press = null;
   }
 
-  onTap(handle) {
-    if (this.tapTimer) {
-      this.discardTap();
-      return this.toggleVoice(handle);
+  // Record from chord-down to avoid losing the first syllable. A quick
+  // tap or a larger Ctrl+Shift shortcut discards audio without decoding it.
+  onPress(handle) {
+    const wasSpeaking = this.interrupt();
+    if (this.busy || this.press) return;
+    // A new hold supersedes unfinished recognition. Session IDs reject late
+    // results from the older request, even if Whisper is still decoding.
+    if (this.listening) {
+      if (!this.listening.stopping) this.ears.cancel();
+      this.listening = null;
     }
-    const interrupted = this.interrupted;
-    if (!this.listening && !this.busy && !interrupted && !this.isOwnWindow(handle)) this.controller.abort();
-    this.tapTimer = setTimeout(() => {
-      this.tapTimer = null;
-      if (interrupted || this.listening || this.settings.paused || this.isOwnWindow(handle)) return;
-      this.capture({ handle });
-    }, 460);
+    this.controller.abort();
+    const second = Boolean(this.tapTimer);
+    this.discardTap();
+    const session = randomUUID();
+    const recording = this.ears.start(session);
+    this.press = { second, handle, wasSpeaking, recording };
+    if (recording) {
+      this.listening = { session, held: true, handle };
+      this.ui.show({ mode: "listening" });
+    }
+  }
+
+  onRelease(ms, cancelled = false) {
+    const press = this.press;
+    this.press = null;
+    if (!press) return;
+    if (cancelled || ms < 250) {
+      if (press.recording) {
+        this.ears.cancel();
+        this.listening = null;
+      }
+      if (cancelled) {
+        if (press.recording) this.ui.restore?.();
+        return;
+      }
+      if (press.second && !this.settings.paused && !this.isOwnWindow(press.handle)) return this.snip(press.handle);
+      this.tapTimer = setTimeout(() => this.discardTap(), 460);
+      if (press.wasSpeaking) return this.ui.restore?.();
+      return this.showCapture();
+    }
+    if (!press.recording) return this.ui.show({ mode: "error", text: "The microphone is still loading. Try again shortly." });
+    return this.finishVoice();
+  }
+
+  finishVoice() {
+    if (!this.listening || this.listening.stopping) return;
+    this.listening.stopping = true;
+    this.listening.signal = this.begin();
+    this.ears.stop();
+    this.ui.show({ mode: "scanning" });
   }
 
   toggleVoice(handle) {
     this.discardTap();
-    this.speaker.stop?.();
-    if (this.listening) {
-      if (this.listening.stopping) return;
-      this.listening.stopping = true;
-      this.ears.stop();
-      return this.ui.show({ mode: "scanning" });
-    }
-    const signal = this.begin();
+    this.interrupt();
+    if (this.listening?.held) return this.onRelease(250);
+    if (this.listening) return this.finishVoice();
+    this.controller.abort();
     const session = randomUUID();
     if (!this.ears.start(session)) return this.ui.show({ mode: "error", text: "Microphone still loading. Try again shortly." });
-    const active = !this.settings.paused && !this.isOwnWindow(handle);
-    if (!active) this.current = null;
-    this.listening = { session, signal, capture: active ? this.capture({ handle, quiet: true, signal }) : Promise.resolve(null) };
+    this.listening = { session, handle };
     this.ui.show({ mode: "listening" });
   }
 
   async onHeard(text, session) {
     const pending = this.listening;
-    if (!pending || session !== pending.session || pending.signal.aborted) return;
+    if (!pending || session !== pending.session || !pending.stopping || pending.signal.aborted) return;
     this.listening = null;
     if (!text) {
       this.begin();
-      return this.ui.show({ mode: "error", text: "I didn’t catch that. Double-tap Ctrl + Shift to try again." });
+      return this.ui.show({ mode: "error", text: "I didn’t catch that. Hold Ctrl + Shift while speaking, then release." });
     }
     const command = parseCommand(text);
     try {
-      if (!["chrome", "youtube", "desktop", "workspace", "dismiss", "search"].includes(command.action)) {
-        const item = await pending.capture;
+      if (!NAVIGATION.has(command.action) && !["workspace", "dismiss", "search", "snip"].includes(command.action)) {
+        const { handle, signal } = pending;
+        const item = this.settings.paused || this.isOwnWindow(handle) ? null : await this.capture({ handle, quiet: true, signal });
         if (pending.signal.aborted) return;
+        if (!item) this.current = null;
         if (!item && !TWEAKS.has(command.action) && !["ask", "snip"].includes(command.action))
           return this.ui.show({ mode: "error", text: "No readable screen. Try an unblocked window or a region." });
       }
@@ -144,14 +181,42 @@ class Agent {
 
   async command(command, heard = "") {
     const signal = this.controller.signal;
-    if (["chrome", "youtube", "desktop"].includes(command.action)) {
-      const label = { chrome: "Google Chrome", youtube: "YouTube", desktop: "Desktop" }[command.action];
-      await this.worker.run(command.action);
-      this.store.log("Opened " + label);
+    if (NAVIGATION.has(command.action)) {
+      const steps = command.steps || [command];
+      const labels = { chrome: "Google Chrome", youtube: "YouTube", desktop: "Desktop", google: "Google search", video: "YouTube video", music: "YouTube Music" };
+      let volume;
+      for (const [i, step] of steps.entries()) {
+        if (signal.aborted) return;
+        if (step.action === "volume") {
+          volume = await this.worker.run("volume", { delta: step.delta });
+          this.store.log("Changed volume", volume + "%");
+          continue;
+        }
+        const url = await this.worker.run(step.action, { query: step.query });
+        if (signal.aborted) return;
+        if (["video", "music"].includes(step.action)) {
+          const until = Date.now() + 15000;
+          let state;
+          do {
+            await wait(450, undefined, { signal });
+            state = await this.worker.run("media-result", { url, block: this.settings.block });
+          } while (!signal.aborted && state !== "opened" && state !== "changed" && Date.now() < until);
+          if (signal.aborted) return;
+          if (state !== "opened" && step.action === "music" && !step.query) {
+            throw Error("I couldn’t start Liked Music. Keep Chrome in front and check that you’re signed into YouTube Music with liked songs.");
+          }
+          if (state !== "opened") throw Error("I opened the search but couldn’t select a playable result. Keep Chrome in front and check the results.");
+        }
+        this.store.log("Opened " + labels[step.action]);
+        if (step.action === "desktop") return this.ui.hide();
+        if (i < steps.length - 1) await wait(1400, undefined, { signal });
+      }
       if (signal.aborted) return;
-      if (command.action === "desktop") return this.ui.hide();
       this.showCapture();
-      return this.say("Opening " + label + ".");
+      const last = steps.at(-1);
+      if (last.action === "volume") this.ui.toast("Volume " + volume + "%");
+      else if (!["video", "music"].includes(last.action)) this.say("Opening " + labels[last.action] + ".");
+      return;
     }
     if (command.action === "workspace") {
       if (this.settings.paused) return this.ui.show({ mode: "error", text: "Screen access is paused." });
