@@ -1,6 +1,6 @@
 "use strict";
 
-const NAVIGATION = new Set(["chrome", "youtube", "desktop", "google", "video", "music", "volume", "sequence"]);
+const NAVIGATION = new Set(["chrome", "youtube", "desktop", "google", "openai", "chatgpt", "news", "video", "music", "volume", "sequence"]);
 
 // Only an explicit spoken imperative can launch a browser. Keep the search
 // payload separate from navigation grammar so "C++" and "node.js" survive.
@@ -29,7 +29,7 @@ function navigation(raw) {
     const step = parseStep(part);
     if (!step) return null;
     // The browser operation itself launches Chrome. Avoid an extra blank tab.
-    if (steps.at(-1)?.action === "chrome" && ["youtube", "google", "music", "video"].includes(step.action)) steps.pop();
+    if (steps.at(-1)?.action === "chrome" && ["youtube", "google", "music", "video", "openai", "chatgpt", "news"].includes(step.action)) steps.pop();
     steps.push(step);
   }
   if (steps.length > 5 || steps.slice(0, -1).some(step => step.action === "desktop")) return null;
@@ -42,6 +42,10 @@ function parseStep(part) {
   if (/^(?:go (?:back )?to|show|take me to|switch to|open) (?:(?:my|the) )?desk ?top$/i.test(text)) return { action: "desktop" };
   if (/^(?:open|launch|start)(?: up)? (?:google )?chrome(?: browser)?$/i.test(text)) return { action: "chrome" };
   if (/^(?:open|launch|go to|take me to)(?: up)? (?:(?:google )?chrome (?:and )?)?youtube(?: (?:in|on) (?:google )?chrome)?$/i.test(text)) return { action: "youtube" };
+
+  if (/^(?:open|launch|go to|take me to) chat ?gpt$/i.test(text)) return { action: "chatgpt" };
+  if (/^(?:open ?a\.?i|(?:open|launch|go to|take me to) open ?a\.?i)(?: website| homepage)?$/i.test(text)) return { action: "openai" };
+  if (/^(?:bring (?:up|back)|show|restore|switch to|bring) (?:the )?(?:google )?chrome(?: window)?(?: to (?:the )?front)?$/i.test(text)) return { action: "chrome" };
 
   let m = text.match(/^(?:open|launch|go to) youtube[,. ]+(?:(?:and|then) )*(?:type(?: in)?|search(?: for)?) (.+)$/i)
     || text.match(/^search (?:on )?youtube (?:for )?(.+)$/i)

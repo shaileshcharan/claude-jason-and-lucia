@@ -67,6 +67,51 @@ async function warm() {
   }
 }
 
+async function postChat(body, signal) {
+  let res;
+  try {
+    res = await fetch(HOST + "/api/chat", { method: "POST", body: JSON.stringify(body), signal });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const e = Error("Local model offline. Start Ollama (free) to unlock this action.");
+    e.offline = true;
+    throw e;
+  }
+  if (!res.ok) throw Error(res.status === 404 ? `Run: ollama pull ${model}` : "Local model error " + res.status);
+  return res;
+}
+
+// General conversation never receives a screenshot, previous OCR or tab names.
+// The only decision available to the model is whether a live lookup is needed.
+async function answer(question, history = [], signal) {
+  const res = await postChat({
+    model, stream: false, keep_alive: "30m",
+    format: {
+      type: "object",
+      properties: { mode: { type: "string", enum: ["answer", "live"] }, text: { type: "string" } },
+      required: ["mode", "text"], additionalProperties: false,
+    },
+    options: { temperature: 0.2, num_ctx: 4096, num_predict: 400 },
+    messages: [
+      { role: "system", content: [
+        "You are Lucia, a helpful voice assistant. Answer from your own knowledge and reasoning.",
+        "Use mode answer for explanations, creativity, conversation and calculations. Give the direct answer first, usually in two short sentences, in the user's language. Write natural speakable plain text.",
+        "Use mode live with empty text only when answering the user's question needs changing public facts such as office holders, scores, prices, news, releases, weather, local hours or schedules.",
+        "Do not guess current information or claim to have browsed or executed an action. Be honest when uncertain.",
+        "Local date: " + new Date().toDateString(),
+      ].join(" ") },
+      ...history.slice(-6),
+      { role: "user", content: question },
+    ],
+  }, signal);
+  const content = (await res.json()).message?.content;
+  const result = JSON.parse(content || "{}");
+  if (result.mode === "live") return { mode: "live" };
+  const text = redact(clean(result.text)).text.trim();
+  if (result.mode !== "answer" || !text) throw Error("I didn’t get a clear answer. Try rephrasing your question.");
+  return { mode: "answer", text };
+}
+
 async function run(task, text, { signal, onToken, language, question, json = false, extra = "" } = {}) {
   if (!TASKS[task]) throw Error("Unknown task " + task);
   const instruction = TASKS[task].replace("{language}", language || "English");
@@ -88,16 +133,7 @@ async function run(task, text, { signal, onToken, language, question, json = fal
       },
     ],
   };
-  let res;
-  try {
-    res = await fetch(HOST + "/api/chat", { method: "POST", body: JSON.stringify(body), signal });
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    const e = Error("Local model offline. Start Ollama (free) to unlock this action.");
-    e.offline = true;
-    throw e;
-  }
-  if (!res.ok) throw Error(res.status === 404 ? `Run: ollama pull ${model}` : "Local model error " + res.status);
+  const res = await postChat(body, signal);
   let output = "";
   if (json) {
     output = (await res.json()).message?.content || "";
@@ -124,4 +160,4 @@ async function run(task, text, { signal, onToken, language, question, json = fal
   return final;
 }
 
-module.exports = { run, warm, status, setModel, TASKS, clean, get model() { return model; } };
+module.exports = { answer, run, warm, status, setModel, TASKS, clean, get model() { return model; } };

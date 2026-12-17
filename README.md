@@ -33,6 +33,11 @@ For the local model, install [Ollama](https://ollama.com) and pull `llama3.1:8b`
 
 | Say | Result |
 |---|---|
+| “Open Chrome” | Create a new Chrome window and bring it to the foreground. |
+| “What’s happening in the world?” | Show current world headlines in Google’s News results in Chrome. |
+| “What’s the weather in Mumbai?” | Show up-to-date results in Google. |
+| “What is artificial intelligence?” then “Give me an example” | Answer with the local model and remember the topic for the follow-up. |
+| “Open AI” / “Open ChatGPT” | Open the OpenAI website or ChatGPT directly. |
 | “Open Chrome, open YouTube and go to desktop” | Launch Chrome directly on YouTube, then minimize the windows. |
 | “Search for C++ tutorials” | Search Google in Chrome. Use “search my captures for…” for local history. |
 | “Open YouTube and type AI” | Search YouTube in Chrome and activate the first accessible regular video. |
@@ -43,7 +48,9 @@ For the local model, install [Ollama](https://ollama.com) and pull `llama3.1:8b`
 
 Keep Chrome in front while Lucia selects a result. Liked Music needs a signed-in YouTube Music account with songs in that playlist. Consent screens, ads, accessibility settings and browser playback restrictions may require your attention. Searches send the requested terms to Google or YouTube. Standalone navigation and volume commands do not capture the screen.
 
-Lucia keeps up to 3,000 redacted text captures on this PC. Linking considers the last 24 captures within two hours. A voice question can use relevant history, a fresh capture and accessible window and browser tab titles. Only the active window or chosen region is read for content. Inactive pages are never opened to inspect them. Windows accessibility support varies by app.
+Lucia answers general questions with Ollama and keeps the last three exchanges in memory for follow-ups within ten minutes. Clearing capture history clears that conversation, too. Requests for changing public facts can open a Google search automatically. If Ollama is unavailable, eligible public questions also fall back to Google. Automatic searches use the spoken question or a fixed news query. They never include screenshots, tab titles, local history or model-generated text. Avoid speaking sensitive information in web requests.
+
+Lucia keeps up to 3,000 redacted text captures on this PC. Linking considers the last 24 captures within two hours. A question about the screen can use relevant history, a fresh capture and accessible window and browser tab titles. Only the active window or chosen region is read for content. Inactive pages are never opened to inspect them. Windows accessibility support varies by app.
 
 ## Features
 

@@ -181,6 +181,64 @@ public static class Desktop {
         return result.ToArray();
     }
 
+    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr window, int command);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr window);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint from, uint to, bool attach);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr window, System.Text.StringBuilder name, int length);
+
+    static bool IsChromeWindow(IntPtr window) {
+        var name = new System.Text.StringBuilder(128);
+        if (GetClassName(window, name, name.Capacity) == 0 || name.ToString() != "Chrome_WidgetWin_1") return false;
+        int pid;
+        GetWindowThreadProcessId(window, out pid);
+        try {
+            using (var app = Process.GetProcessById(pid)) return app.ProcessName.Equals("chrome", StringComparison.OrdinalIgnoreCase);
+        } catch (ArgumentException) { return false; }
+    }
+
+    public static bool ChromeInFront() {
+        var hwnd = GetForegroundWindow();
+        return IsChromeWindow(hwnd) && IsWindowVisible(hwnd) && !IsIconic(hwnd);
+    }
+
+    static void ActivateChrome(IntPtr window) {
+        if (IsIconic(window)) ShowWindowAsync(window, 9); // SW_RESTORE
+        if (SetForegroundWindow(window)) return;
+        // A voice request originates in a background tray process. Share the
+        // foreground input queue only for the duration of the focus change.
+        uint current = GetCurrentThreadId();
+        int pid;
+        uint front = (uint)GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+        if (front == 0 || current == front || !AttachThreadInput(current, front, true)) return;
+        try {
+            BringWindowToTop(window);
+            SetForegroundWindow(window);
+        } finally {
+            AttachThreadInput(current, front, false);
+        }
+    }
+
+    // Chrome hands new windows to its existing process. Wait for the actual
+    // browser HWND, not the launcher process (which usually exits at once).
+    public static bool FocusChrome(IntPtr[] before) {
+        var previous = new HashSet<IntPtr>(before);
+        var clock = Stopwatch.StartNew();
+        while (clock.ElapsedMilliseconds < 6500) {
+            var foreground = GetForegroundWindow();
+            if (!previous.Contains(foreground) && ChromeInFront()) return true;
+            foreach (var window in Windows()) {
+                if (previous.Contains(window) || !IsChromeWindow(window)) continue;
+                ActivateChrome(window);
+                break;
+            }
+            Thread.Sleep(100);
+        }
+        return false;
+    }
+
     // Inspect the browser tab strip without switching tabs or loading pages.
     public static string[] TabNames(IntPtr window) {
         var root = AutomationElement.FromHandle(window);

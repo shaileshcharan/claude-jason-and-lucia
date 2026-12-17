@@ -322,6 +322,7 @@ async function handle(event, message = {}) {
       return;
     case "clear-history":
       store.clearHistory();
+      agent.conversation = [];
       agent.current = agent.result = agent.source = null;
       store.log("Cleared capture history");
       return agent.showCapture();

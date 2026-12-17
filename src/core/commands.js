@@ -3,6 +3,8 @@
 
 const { navigation } = require("./navigation");
 
+const { questionIntent, generalSpeech } = require("./questions");
+
 const LANGS = "telugu|hindi|tamil|kannada|malayalam|marathi|bengali|gujarati|punjabi|urdu|spanish|french|german|italian|portuguese|japanese|korean|chinese|mandarin|arabic|russian|turkish|dutch|english";
 
 function parseCommand(raw) {
@@ -22,6 +24,8 @@ function parseCommand(raw) {
   if (/^(?:what(?:'s| is) running|what do i have open|show my open tabs|list all my tabs)$/.test(request)) return { action: "workspace" };
   if (/^(?:what|which|show|list|tell me)\b.*\b(?:tabs?|apps?|applications?|windows?)\b.*\b(?:running|open|active)\b|^(?:show|list) (?:my |the |all )*(?:open |running )?(?:apps|applications|tabs|windows)$/.test(request)) return { action: "workspace" };
   if (/^(?:what(?:'s| is) (?:currently )?(?:running )?on (?:my |the )?screen|what (?:do|can) you see)$/.test(request)) return { action: "screen" };
+  const intent = questionIntent(request, raw);
+  if (intent) return intent;
   let m;
   if (/^(cancel|never ?mind|stop|close|dismiss|go away)\b/.test(text)) return { action: "dismiss" };
   if ((m = text.match(new RegExp(`\\b(?:translate|say|convert)\\b.*?\\b(?:to|into|in)\\s+(${LANGS})\\b`)))) return { action: "translate", language: cap(m[1]) };
@@ -45,7 +49,7 @@ function parseCommand(raw) {
   if (/\b(read (?:it |this )?(?:aloud|out)|read it)\b/.test(text)) return { action: "read" };
   if ((m = text.match(/^(?:search (?:my )?(?:history|captures|screenshots|memory)|find|where (?:was|is|did i see))\s+(?:for\s+)?(.+)/))) return { action: "search", query: m[1] };
   if (/\b(snip|crop|region|select)\b/.test(text)) return { action: "snip" };
-  return { action: "ask", question: String(raw).trim() };
+  return { action: generalSpeech(request) ? "answer" : "ask", question: String(raw).trim() };
 }
 
 function cap(word) {

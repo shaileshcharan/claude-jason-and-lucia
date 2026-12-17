@@ -5,6 +5,7 @@ const { reconstruct } = require("../core/layout");
 const { redact } = require("../core/redact");
 const { route, ACTIONS } = require("../core/router");
 const { search, graph } = require("../core/memory");
+const { canSearch } = require("../core/questions");
 const { NAVIGATION } = require("../core/navigation");
 const { setTimeout: wait } = require("node:timers/promises");
 const { parseCommand } = require("../core/commands");
@@ -48,6 +49,7 @@ class Agent {
     this.tapTimer = null;
     this.session = Date.now();
     this.localUndo = new Map();
+    this.conversation = [];
   }
 
   get settings() {
@@ -160,7 +162,8 @@ class Agent {
     }
     const command = parseCommand(text);
     try {
-      if (!NAVIGATION.has(command.action) && !["workspace", "dismiss", "search", "snip"].includes(command.action)) {
+      const revising = TWEAKS.has(command.action) && this.result;
+      if (!revising && !NAVIGATION.has(command.action) && !["clock", "answer", "workspace", "dismiss", "search", "snip"].includes(command.action)) {
         const { handle, signal } = pending;
         const item = this.settings.paused || this.isOwnWindow(handle) ? null : await this.capture({ handle, quiet: true, signal });
         if (pending.signal.aborted) return;
@@ -179,11 +182,44 @@ class Agent {
     return [...new Set(names.map(name => redact(name).text))].join("\n");
   }
 
+  async answer(question, signal) {
+    const prompt = redact(question).text;
+    const title = firstSentence(prompt, 85);
+    if (!this.lastAnswer || Date.now() - this.lastAnswer > 600000) this.conversation = [];
+    this.ui.show({ mode: "working", action: "answer", title });
+    let reply;
+    try {
+      reply = await llm.answer(prompt, this.conversation, signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (!error.offline || !canSearch(question)) throw error;
+      reply = { mode: "live" };
+    }
+    if (signal.aborted) return;
+    if (reply.mode === "live") {
+      if (!canSearch(question)) throw Error("This needs a live lookup. Ask again with just the public search terms.");
+      // Only the actual spoken question can leave the device, never model output.
+      return this.command({ action: "google", query: question });
+    }
+    this.lastAnswer = Date.now();
+    this.conversation = [...this.conversation,
+      { role: "user", content: prompt },
+      { role: "assistant", content: reply.text },
+    ].slice(-6);
+    this.output("answer", reply.text, { title, spoken: reply.text.slice(0, 500), logged: true, item: null });
+  }
+
   async command(command, heard = "") {
     const signal = this.controller.signal;
+    if (command.action === "clock") {
+      const now = new Date();
+      const value = command.date ? now.toLocaleDateString(undefined, { dateStyle: "full" }) : now.toLocaleTimeString(undefined, { timeStyle: "short" });
+      return this.output("clock", value, { title: command.date ? "Today" : "Local time", logged: true, item: null });
+    }
+    if (command.action === "answer") return this.answer(command.question, signal);
     if (NAVIGATION.has(command.action)) {
       const steps = command.steps || [command];
-      const labels = { chrome: "Google Chrome", youtube: "YouTube", desktop: "Desktop", google: "Google search", video: "YouTube video", music: "YouTube Music" };
+      const labels = { news: "Live news", openai: "OpenAI", chatgpt: "ChatGPT", chrome: "Google Chrome", youtube: "YouTube", desktop: "Desktop", google: "Google search", video: "YouTube video", music: "YouTube Music" };
       let volume;
       for (const [i, step] of steps.entries()) {
         if (signal.aborted) return;
@@ -214,6 +250,7 @@ class Agent {
       if (signal.aborted) return;
       this.showCapture();
       const last = steps.at(-1);
+      if (["google", "news"].includes(last.action)) return;
       if (last.action === "volume") this.ui.toast("Volume " + volume + "%");
       else if (!["video", "music"].includes(last.action)) this.say("Opening " + labels[last.action] + ".");
       return;

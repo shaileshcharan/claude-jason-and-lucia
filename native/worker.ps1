@@ -161,12 +161,15 @@ function Invoke-Request($request) {
             if (!$FixturePid) { (New-Object -ComObject Shell.Application).MinimizeAll() }
             return 'Desktop'
         }
-        { $_ -in 'chrome','youtube','google','video','music' } {
+        { $_ -in 'chrome','youtube','google','news','openai','chatgpt','video','music' } {
             $query = [string]$request.query
             if ($query.Length -gt 512) { throw 'Try a shorter search.' }
             $encoded = [Uri]::EscapeDataString($query)
             $url = switch ($request.op) {
                 'chrome' { 'chrome://newtab/' }
+                'news' { "https://www.google.com/search?q=$encoded&tbm=nws" }
+                'openai' { 'https://openai.com/' }
+                'chatgpt' { 'https://chatgpt.com/' }
                 'youtube' { 'https://www.youtube.com/' }
                 'google' { "https://www.google.com/search?q=$encoded" }
                 'video' { "https://www.youtube.com/results?search_query=$encoded" }
@@ -180,7 +183,14 @@ function Invoke-Request($request) {
                     Where-Object { $_ } | ForEach-Object { Join-Path $_ 'Google\Chrome\Application\chrome.exe' } |
                     Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
                 if (!$chrome) { throw 'Google Chrome is not installed in a standard location.' }
-                Start-Process -FilePath $chrome -ArgumentList $url
+                $newWindow = $request.op -eq 'chrome' -or ![Desktop]::ChromeInFront()
+                if ($newWindow) {
+                    $before = [Desktop]::Windows()
+                    Start-Process -FilePath $chrome -ArgumentList @('--new-window', $url)
+                    if (![Desktop]::FocusChrome($before)) { throw 'Chrome was launched but Windows did not bring the new window to the front.' }
+                } else {
+                    Start-Process -FilePath $chrome -ArgumentList $url
+                }
             }
             return $url
         }

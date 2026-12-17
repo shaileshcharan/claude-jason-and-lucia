@@ -267,3 +267,23 @@ test("liked playlist and volume requests", () => {
   }
   assert.equal(parseCommand("don't turn up the volume").action, "ask");
 });
+
+test("current information opens the web, general conversation stays local", () => {
+  for (const question of ["What's happening in the world?", "Hey Lucia, what is going on around the world today?", "What’s new in the world right now?"]) {
+    assert.deepEqual(parseCommand(question), { action: "news", query: "latest world news today" });
+  }
+  assert.equal(parseCommand("What's the latest news about AI?").action, "news");
+  assert.equal(parseCommand("Will it rain tomorrow in Mumbai?").action, "google");
+  assert.equal(parseCommand("What's the weather in Mumbai?").action, "google");
+  assert.equal(parseCommand("What time is it?").action, "clock");
+  assert.equal(parseCommand("What's the local time?").action, "clock");
+  for (const question of ["What is AI?", "Explain why it rains", "How do sports teams qualify?", "Where is Mount Fuji?", "Compare Java and Python", "Give me an everyday example", "Invent a story"]) {
+    assert.equal(parseCommand(question).action, "answer", question);
+  }
+  assert.equal(parseCommand("Explain this code").action, "explain");
+  assert.equal(parseCommand("What's on my screen?").action, "screen");
+  assert.equal(parseCommand("Who sent this email today?").action, "ask");
+  assert.equal(parseCommand("Open AI").action, "openai");
+  assert.equal(parseCommand("Open ChatGPT").action, "chatgpt");
+  assert.equal(parseCommand("Bring Chrome to the front").action, "chrome");
+});

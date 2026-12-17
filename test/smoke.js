@@ -51,7 +51,10 @@ async function main() {
   assert.equal(await lucia.worker.run("google", {query:"C++ & AI"}), "https://www.google.com/search?q=C%2B%2B%20%26%20AI");
   assert.equal(await lucia.worker.run("music"), "https://music.youtube.com/playlist?list=LM");
   assert.equal(await lucia.worker.run("video", {query:"AI"}), "https://www.youtube.com/results?search_query=AI");
-  ok("fixed Chrome, Google and YouTube destinations");
+  assert.equal(await lucia.worker.run("news", { query: "latest world news today" }), "https://www.google.com/search?q=latest%20world%20news%20today&tbm=nws");
+  assert.equal(await lucia.worker.run("openai"), "https://openai.com/");
+  assert.equal(await lucia.worker.run("chatgpt"), "https://chatgpt.com/");
+  ok("fixed Chrome, Google, News, ChatGPT, OpenAI and YouTube destinations");
   hud.webContents.on("console-message", (e) => e.level === "error" && console.error("renderer:", e.message));
   const text = () => hud.webContents.executeJavaScript("document.querySelector('main').innerText");
   const waitFor = async (fn, label, ms = 20000) => {

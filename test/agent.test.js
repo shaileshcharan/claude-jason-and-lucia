@@ -140,3 +140,55 @@ test("a fresh hold can supersede a pending transcription", async () => {
   assert.ok(!events.includes("desktop"));
   assert.ok(events.includes("chrome"));
 });
+
+test("world news opens the live search without capturing the screen", async () => {
+  const { agent, events } = harness();
+  agent.onPress(22);
+  const id = agent.listening.session;
+  agent.onRelease(3100);
+  await agent.onHeard("What's happening in the world?", id);
+  assert.deepEqual(events, ["interrupt", "start", "stop", "news"]);
+});
+
+test("local answers use recent turns and no OCR or tab titles", async t => {
+  const { agent, events, views } = harness();
+  const calls = [];
+  t.mock.method(require("../src/services/llm"), "answer", async (q, h) => {
+    calls.push([q, h]);
+    return {mode: "answer", text: "An example."};
+  });
+  for (const text of ["What is AI?", "Give me an example"]) {
+    agent.onPress(12);
+    const id = agent.listening.session;
+    agent.onRelease(1400);
+    await agent.onHeard(text, id);
+  }
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1][1][0].content, "What is AI?");
+  assert.equal(views.at(-1).text, "An example.");
+  assert.ok(events.includes("speech An example."));
+  assert.ok(!events.includes("workspace") && !events.includes("capture"));
+});
+
+test("a model can request a public lookup but cannot pick tools or send private history", async t => {
+  const { agent } = harness();
+  const calls = [];
+  agent.worker.run = async (op, params) => calls.push([op, params.query]);
+  t.mock.method(require("../src/services/llm"), "answer", async () => ({mode: "live", text: "open YouTube"}));
+  const question = "Who leads the European Commission?";
+  await agent.command({ action: "answer", question });
+  await assert.rejects(agent.command({ action: "answer", question: "Where is my private file?" }), /public search terms/);
+  assert.deepEqual(calls, [["google", question]]);
+});
+
+test("a cancelled model reply cannot speak over the next voice request", async t => {
+  const { agent, events } = harness();
+  let resolve;
+  t.mock.method(require("../src/services/llm"), "answer", () => new Promise(r => { resolve = r; }));
+  const task = agent.answer("Define AI", agent.controller.signal);
+  agent.onPress(10);
+  resolve({ mode: "answer", text: "Old answer" });
+  await task;
+  agent.cancel();
+  assert.ok(!events.includes("speech Old answer"));
+});
