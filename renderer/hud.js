@@ -9,6 +9,7 @@ const act = (action, options = {}) => send({ type: "act", action, options });
 let view = {};
 
 const ICONS = {
+  stop: "M6 6H18V18H6Z",
   voice: "M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z M5.5 11a6.5 6.5 0 0 0 13 0 M12 17.5V21",
   snip: "M8 3H5a2 2 0 0 0-2 2v3 M16 3h3a2 2 0 0 1 2 2v3 M3 16v3a2 2 0 0 0 2 2h3 M21 16v3a2 2 0 0 1-2 2h-3 M8 9h8v6H8z",
   history: "M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13z M15.5 15.5 20 20",
@@ -76,6 +77,8 @@ function material(name = "frosted", values = {}) {
   const optics = { ...(PRESETS[name] || PRESETS.frosted), ...values };
   document.documentElement.dataset.glass = name;
   main.dataset.optics = JSON.stringify(optics);
+  const paint = optics.gradient ? "linear-gradient(" + optics.angle + "deg," + optics.start + "," + optics.end + ")" : optics.start;
+  main.style.setProperty("--paint", paint || "var(--glass)");
   document.documentElement.style.setProperty("--opacity", optics.opacity / 100);
   document.documentElement.style.setProperty("--radius", optics.radius + "px");
   document.documentElement.style.setProperty("--tint", optics.tint);
@@ -85,22 +88,27 @@ function material(name = "frosted", values = {}) {
 // ------------------------------------------------------------------ header: drag to move
 function draggable(handle) {
   let start = null;
-  let frame = 0;
+  let moved = false;
   handle.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || e.target.closest("button, .kind.link, input, select")) return;
+    if (e.button !== 0 || e.target.closest("button, input, select")) return;
+    moved = false;
     start = { x: e.screenX, y: e.screenY };
     handle.setPointerCapture(e.pointerId);
     send({ type: "drag-start" });
   });
   handle.addEventListener("pointermove", (e) => {
-    if (!start || frame) return;
-    frame = requestAnimationFrame(() => {
-      frame = 0;
-      send({ type: "drag", dx: e.screenX - start.x, dy: e.screenY - start.y });
-    });
+    if (!start) return;
+    const dx = e.screenX - start.x, dy = e.screenY - start.y;
+    if (!moved && Math.hypot(dx, dy) < 3) return;
+    moved = true;
+    send({ type: "drag", dx, dy });
   });
   const end = () => (start = null);
-  handle.addEventListener("pointerup", end);
+  handle.addEventListener("pointerup", () => {
+    if (start && !moved && view.mode === "capture") act("inspect");
+    end();
+  });
+  handle.addEventListener("lostpointercapture", end);
   handle.addEventListener("pointercancel", end);
 }
 draggable($("header"));
@@ -113,11 +121,10 @@ new ResizeObserver(resize).observe(main);
 
 // ------------------------------------------------------------------ header content
 function header(v) {
-  const item = v.item;
   const titles = {
     welcome: "Lucia",
     scanning: "Lucia",
-    listening: "Listening",
+    listening: "Lucia",
     capture: "Lucia",
     working: v.title,
     result: v.title,
@@ -131,82 +138,32 @@ function header(v) {
     settings: "Settings",
     meeting: v.book ? "Book invite" : "Check calendar",
     conflict: "Calendar conflict",
-    sheets: "Append to Google Sheets",
     pin: v.title || "Pinned",
   };
   $(".title strong").textContent = titles[v.mode] || "Lucia";
-  const kindEl = $(".kind");
-  kindEl.textContent = item && ["capture", "result", "working"].includes(v.mode) ? `${item.label} · ${item.app}` : "";
-  kindEl.className = "kind" + (item && v.mode === "capture" ? " link" : "");
-  kindEl.onclick = item && v.mode === "capture" ? () => act("inspect") : null;
-  kindEl.title = item ? "See what Lucia read and every action" : "";
-  const t = $(".telemetry");
-  t.replaceChildren();
-  if (item?.telemetry && ["capture", "inspect"].includes(v.mode)) {
-    const ocr = el(t, "span");
-    ocr.append("LOCAL ", item.telemetry.ocr.includes("GPU") ? "GPU OCR " : "OCR ");
-    el(ocr, "b", item.telemetry.ocrMs + "ms");
-    const r = el(t, "span", "ROUTE ", "route");
-    el(r, "b", item.type);
-    if (item.telemetry.totalMs) {
-      const total = el(t, "span", "TOTAL ");
-      el(total, "b", item.telemetry.totalMs + "ms");
-    }
-  } else if (v.mode === "welcome") {
-    t.textContent = "";
-  }
+  $(".title").title = v.mode === "capture" ? "View capture · drag to move" : "Drag to move";
   nav.replaceChildren();
   if (kind === "pin") {
     icon("close", "Close pin", () => send({ type: "close" }));
     return;
   }
-  const home = ["welcome", "capture"].includes(v.mode);
-  if (home) {
-    icon("voice", "Speak a command (or hold Ctrl + Shift)", () => act("voice"));
-    if (item) icon("snip", "Snip a region (or double-tap Ctrl + Shift)", () => act("snip"));
+  if (["welcome", "capture", "listening", "scanning"].includes(v.mode)) {
+    const recording = v.mode === "listening";
+    icon(recording ? "stop" : "voice", recording ? "Stop and send · double-tap Ctrl + Shift" : "Listen · double-tap Ctrl + Shift", () => act("voice"), recording);
+    icon("snip", "Screenshot a region", () => act("snip"));
     icon("history", "Search captures · Ctrl + Shift + Space", () => act("history"));
-    icon("graph", "Concept graph", () => act("graph"));
-    icon("activity", "Activity & undo", () => act("activity"));
     icon("settings", "Settings", () => act("settings"));
-  } else if (!["scanning", "listening"].includes(v.mode)) icon("back", "Back", () => act("back"));
-  if (v.mode === "listening") icon("voice", "Stop listening", () => act("voice"), true);
+    if (recording) for (const b of [...nav.children].slice(1)) b.disabled = true;
+  } else icon("back", "Back", () => act("back"));
   icon("close", "Close · Esc", () => send({ type: "close" }));
 }
 
 // ------------------------------------------------------------------ views
 const views = {
-  welcome() {
-    const card = el(section, "div", "", "row");
-    el(card, "div", "Tap Ctrl + Shift on any window and I'll read it and suggest three actions. Hold to speak, double-tap to snip a region.", "note");
-  },
-  scanning(v) {
-    status(section, v.text || "Reading…");
-  },
-  listening(v) {
-    const wave = el(section, "div", "", "wave");
-    for (let i = 0; i < 28; i++) el(wave, "i");
-    el(section, "div", v.text, "status");
-  },
-  capture(v) {
-    const item = v.item;
-    if (item.link?.banner) {
-      const b = btn(section, item.link.banner, () => act(item.link.error ? "stitch" : "open", { id: item.link.id }), "banner");
-      b.title = `From ${item.link.from}`;
-    }
-    const chips = el(section, "div", "", "chips");
-    item.chips.forEach((chip, i) => {
-      const b = btn(chips, chip.label, () => act(chip.id), "");
-      el(b, "kbd", String(i + 1));
-    });
-    const meta = el(section, "div", "", "meta");
-    if (item.badge) {
-      const s = el(meta, "span", "", "shield");
-      s.innerHTML = SHIELD;
-      s.append(item.badge);
-      s.title = "Masked locally before storage, speech or any model";
-    } else el(meta, "span", "Nothing sensitive found", "");
-    el(meta, "span", `${item.confidence}% sure · ${ago(item.time)}`);
-  },
+  welcome() {},
+  scanning() {},
+  listening() {},
+  capture() {},
   working(v) {
     const card = el(section, "div", "", "card");
     if (v.text) rich(card, v.text, true);
@@ -228,7 +185,7 @@ const views = {
     }, "primary");
     btn(row, "Pin", () => act("pin-result", { text: v.text, title: v.title }));
     btn(row, "Read aloud", () => act("speak", { text: v.text }));
-    if (!["done", "copy", "csv", "json", "fill", "undo"].includes(v.action)) {
+    if (!["done", "copy", "fill", "undo"].includes(v.action)) {
       btn(row, "Shorter", () => act("shorter"));
       btn(row, "Telugu", () => act("translate", { language: "Telugu" }));
     }
@@ -258,10 +215,15 @@ const views = {
     el(b, "div", v.text + " Nothing was read or stored.");
   },
   inspect(v) {
+    const link = v.item.link;
+    if (link?.banner) btn(section, link.banner, () => act(link.error ? "stitch" : "open", { id: link.id }), "banner");
     const card = el(section, "div", "", "card mono");
     card.textContent = v.text;
     const chips = el(section, "div", "", "row");
-    for (const a of v.all.filter((a) => !["stitch", "ask", "translate"].includes(a.id))) btn(chips, a.label, () => act(a.id));
+    const suggested = new Set(v.item.chips.map(a => a.id));
+    for (const a of v.all.filter(a => suggested.has(a.id) && a.id !== "stitch")) btn(chips, a.label, () => act(a.id));
+    const more = group(section, "More actions");
+    for (const a of v.all.filter(a => !suggested.has(a.id) && !["stitch", "ask", "translate"].includes(a.id))) btn(more, a.label, () => act(a.id));
   },
   history(v) {
     const input = el(section, "input", "", "search");
@@ -380,24 +342,6 @@ const views = {
     btn(row, "Draft reschedule reply", () => act("reschedule"), "primary");
     btn(row, "Pick another time", () => act("book"));
   },
-  sheets(v) {
-    const form = el(section, "form");
-    const fields = el(form, "div", "", "fields");
-    const sheet = input(fields, "Spreadsheet ID (from its URL)", "sheet", v.sheet, "text", true);
-    sheet.required = true;
-    const range = input(fields, "Sheet / range", "range", v.range || "Sheet1", "text", true);
-    el(form, "div", "You'll see every row before anything is written." + (v.simulate ? " Simulation is on." : ""), "note");
-    const row = el(form, "div", "", "row");
-    el(row, "span", "", "grow");
-    btn(row, "Cancel", () => act("back"));
-    const go = el(row, "button", "Preview rows", "primary");
-    go.type = "submit";
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      act("sheets", { sheet: sheet.value.trim(), range: range.value.trim() });
-    };
-    setTimeout(() => sheet.focus(), 30);
-  },
   settings: drawSettings,
   pin(v) {
     const card = el(section, "div", "", "card");
@@ -472,11 +416,30 @@ function drawSettings(v) {
   });
   const speed = slider(voice, "Speed", s.speed || 1, 0.8, 1.3, 0.05);
   const speak = check(voice, "Speak replies out loud", s.speak);
-  const announce = check(voice, "Say what she sees after each capture", s.announce);
 
   const look = group(prefs, "Liquid glass");
   const mat = select(look, "Material", Object.keys(PRESETS), s.glass, (x) => x[0].toUpperCase() + x.slice(1));
   const base = { ...PRESETS[s.glass], ...s.optics };
+  const palette = el(look, "div", "", "palette wide");
+  const start = input(look, "Base color", "start", base.start || "#39254c", "color");
+  const end = input(look, "End color", "end", base.end || "#471934", "color");
+  const gradient = check(look, "Custom gradient", base.gradient ?? true);
+  const angle = slider(look, "Angle", base.angle ?? 125, 0, 360);
+  const reflect = () => {
+    end.disabled = angle.disabled = !gradient.checked;
+    for (const b of palette.children) b.setAttribute("aria-pressed", !gradient.checked && start.value === b.dataset.color);
+    material(mat.value, optics());
+  };
+  for (const [name, color] of Object.entries({ Graphite: "#252630", Ocean: "#123d60", Plum: "#57294e", Forest: "#17483f" })) {
+    const b = btn(palette, name, () => {
+      start.value = color;
+      gradient.checked = false;
+      reflect();
+    }, "swatch");
+    b.style.backgroundColor = b.dataset.color = color;
+    b.setAttribute("aria-pressed", !gradient.checked && start.value === color);
+  }
+  end.disabled = angle.disabled = !gradient.checked;
   const tint = input(look, "Tint", "tint", base.tint, "color");
   const optic = {
     opacity: slider(look, "Opacity", base.opacity, 60, 100),
@@ -487,8 +450,8 @@ function drawSettings(v) {
     split: slider(look, "Dispersion", base.split, 0, 50),
     radius: slider(look, "Corners", base.radius, 14, 32),
   };
-  const optics = () => ({ tint: tint.value, ...Object.fromEntries(Object.entries(optic).map(([k, n]) => [k, +n.value])) });
-  look.addEventListener("input", () => material(mat.value, optics()));
+  const optics = () => ({ start: start.value, end: end.value, angle: +angle.value, gradient: gradient.checked, tint: tint.value, ...Object.fromEntries(Object.entries(optic).map(([k, n]) => [k, +n.value])) });
+  look.addEventListener("input", reflect);
   mat.onchange = () => {
     const p = PRESETS[mat.value];
     tint.value = p.tint;
@@ -501,7 +464,6 @@ function drawSettings(v) {
 
   const cap = group(prefs, "Capture & privacy");
   const ocr = select(cap, "OCR engine", ["Auto", "Windows", "GPU"], s.ocr || "Auto", (x) => ({ Auto: "Auto (fastest local)", Windows: "Windows OCR", GPU: "GPU (DirectML)" })[x]);
-  const hold = select(cap, "Hold to speak after", ["700", "1000", "1300"], String(s.holdMs || 1000), (x) => x / 1000 + " s");
   const block = input(cap, "Never capture apps or sites (comma separated)", "block", (s.block || []).join(", "), "text", true);
   el(cap, "div", "Password managers, banking, wallets and private windows are always skipped.", "note wide");
   const paused = check(cap, "Pause capture", s.paused);
@@ -530,7 +492,7 @@ function drawSettings(v) {
   const user = input(conn, "Composio user ID", "user", s.composioUser || "");
   const repo = input(conn, "GitHub repo for issues", "repo", s.repo || "");
   const simulate = check(conn, "Simulation mode — preview writes, send nothing", s.simulate);
-  el(conn, "div", "Connect GitHub, Google Calendar and Google Sheets in your Composio project. Every write still waits for your Confirm.", "note wide");
+  el(conn, "div", "Connect GitHub and Google Calendar in your Composio project. Every write still waits for your Confirm.", "note wide");
 
   const data = group(prefs, "Data");
   const login = check(data, "Start Lucia when Windows starts", s.launchAtLogin);
@@ -557,11 +519,9 @@ function drawSettings(v) {
         voice: chosen,
         speed: +speed.value,
         speak: speak.checked,
-        announce: announce.checked,
         glass: mat.value,
         optics: optics(),
         ocr: ocr.value,
-        holdMs: +hold.value,
         block: block.value.split(",").map((x) => x.trim()).filter(Boolean),
         paused: paused.checked,
         model: model.value.trim() || "llama3.1:8b",
@@ -608,19 +568,12 @@ window.lucia.onToast((text) => {
 
 window.lucia.onLevel((value) => {
   main.style.setProperty("--level", value);
-  const bars = section.querySelectorAll(".wave i");
-  bars.forEach((bar, i) => {
-    const shape = Math.sin((i / bars.length) * Math.PI);
-    const jitter = 0.55 + Math.random() * 0.45;
-    bar.style.height = Math.max(5, 6 + value * 40 * shape * jitter) + "px";
-  });
 });
 
 window.lucia.onSpeech((state) => main.classList.toggle("speaking", state === "speaking"));
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") send({ type: "close" });
-  if (view.mode === "capture" && /^[1-3]$/.test(e.key) && !e.target.closest("input")) act(view.item.chips[+e.key - 1].id);
 });
 
 // ------------------------------------------------------------------ pinned card & snip overlay

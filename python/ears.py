@@ -1,6 +1,6 @@
-"""Lucia's offline ears: push-to-talk speech recognition with faster-whisper. Free and local.
+"""Lucia's offline ears: toggle-to-talk speech recognition with faster-whisper. Free and local.
 
-stdin  : {"op": "start", "auto": false} | {"op": "stop"} | {"op": "cancel"} | {"op": "file", "path": "x.wav"}
+stdin  : {"op": "start", "session": "id"} | {"op": "stop"} | {"op": "cancel"} | {"op": "file", "path": "x.wav"}
 stdout : ready {...} | {"event": "listening"} | {"event": "level", "value": 0.4}
          | {"event": "heard", "text": "...", "ms": 420} | {"event": "error", "error": "..."}
 
@@ -20,11 +20,6 @@ import sounddevice as sd
 from faster_whisper import WhisperModel
 
 RATE = 16000
-MAX_SECONDS = 12
-HINT = ("Lucía. Summarize this. Translate to Telugu. Make it shorter. Draft a reply. Diagnose the error. "
-        "Explain this. Extract tasks. Pin it. Copy the text. Book the meeting. Fill the form.")
-
-
 def load(size):
     for device, compute in (("cuda", "int8_float16"), ("cpu", "int8")):
         try:
@@ -51,7 +46,7 @@ def transcribe(audio):
     if len(audio) < RATE * 0.25 or float(np.abs(audio).max(initial=0)) < 0.004:
         return "", 0
     segments, _ = model.transcribe(audio, language="en", beam_size=1, vad_filter=True,
-                                   initial_prompt=HINT, condition_on_previous_text=False)
+                                   condition_on_previous_text=False)
     text = " ".join(s.text.strip() for s in segments).strip()
     return text, round(1000 * (time.perf_counter() - start))
 
@@ -60,56 +55,46 @@ class Recorder:
     def __init__(self):
         self.stream = None
         self.chunks = []
-        self.auto = False
-        self.voiced = 0.0
-        self.quiet = 0.0
-        self.started = 0.0
+        self.session = None
         self.last_level = 0.0
 
-    def start(self, auto):
+    def start(self, session):
         self.cancel()
-        self.chunks, self.auto, self.voiced, self.quiet = [], auto, 0.0, 0.0
-        self.started = time.monotonic()
+        self.session = session
         self.stream = sd.InputStream(samplerate=RATE, channels=1, dtype="float32", blocksize=1600, callback=self.feed)
         self.stream.start()
-        emit("listening", device=DEVICE)
+        emit("listening", device=DEVICE, session=self.session)
 
     def feed(self, data, frames, _time, _status):
         block = data[:, 0].copy()
         self.chunks.append(block)
         level = float(np.sqrt(np.mean(block ** 2)))
-        seconds = frames / RATE
-        if level > 0.012:
-            self.voiced += seconds
-            self.quiet = 0.0
-        else:
-            self.quiet += seconds
         now = time.monotonic()
         if now - self.last_level > 0.07:
             self.last_level = now
-            emit("level", value=round(min(1.0, level * 9), 3))
-        elapsed = now - self.started
-        if elapsed > MAX_SECONDS or (self.auto and ((self.voiced > 0.3 and self.quiet > 1.1) or (self.voiced == 0 and elapsed > 6))):
-            threading.Thread(target=self.stop, daemon=True).start()
+            emit("level", session=self.session, value=round(min(1.0, level * 9), 3))
 
     def close(self):
         stream, self.stream = self.stream, None
         if stream:
             stream.stop()
             stream.close()
-        audio = np.concatenate(self.chunks) if self.chunks else np.zeros(0, dtype=np.float32)
-        self.chunks = []
-        return audio
+        chunks, self.chunks = self.chunks, []
+        return chunks
 
     def stop(self):
-        if not self.stream:
-            return
-        audio = self.close()
+        if self.stream:
+            chunks = self.close()
+            threading.Thread(target=self.decode, args=(self.session, chunks), daemon=True).start()
+
+    @staticmethod
+    def decode(session, chunks):
         try:
+            audio = np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
             text, ms = transcribe(audio)
-            emit("heard", text=text, ms=ms)
+            emit("heard", session=session, text=text, ms=ms)
         except Exception as error:
-            emit("error", error=str(error))
+            emit("error", session=session, error=str(error))
 
     def cancel(self):
         if self.stream:
@@ -135,16 +120,18 @@ def main():
             request = json.loads(line)
             op = request.get("op")
             if op == "start":
-                recorder.start(bool(request.get("auto")))
+                recorder.start(request.get("session"))
             elif op == "stop":
-                threading.Thread(target=recorder.stop, daemon=True).start()
+                recorder.stop()
             elif op == "cancel":
                 recorder.cancel()
             elif op == "file":
                 text, ms = transcribe(read_wav(request["path"]))
                 emit("heard", text=text, ms=ms)
         except Exception as error:
-            emit("error", error=str(error))
+            recorder.cancel()
+            emit("error", session=recorder.session, error=str(error))
+    recorder.cancel()
 
 
 if __name__ == "__main__":

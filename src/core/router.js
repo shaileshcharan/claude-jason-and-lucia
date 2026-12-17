@@ -16,9 +16,6 @@ const ACTIONS = {
   reply: "Draft reply",
   short: "Quick reply",
   tasks: "Extract tasks",
-  csv: "Copy as CSV",
-  json: "Copy as JSON",
-  sheets: "Append to Sheets",
   explain: "Explain in 2 lines",
   docs: "Fetch real docs",
   notes: "Study notes",
@@ -37,7 +34,7 @@ const CHIPS = {
   MEETING: ["calendar", "book", "reschedule"],
   FORM: ["fill", "fields", "pin"],
   MESSAGE: ["reply", "short", "tasks"],
-  TABLE: ["csv", "json", "sheets"],
+  TABLE: ["summarize", "explain", "pin"],
   CODE: ["explain", "docs", "review"],
   STUDY: ["explain", "docs", "notes"],
   ARTICLE: ["summarize", "takeaways", "tasks"],
@@ -174,11 +171,11 @@ function facts(type, text, extra) {
   return out;
 }
 
-// Cross-window context stitcher: looks back over the last five captures.
-// Links the new capture to one of the last five from a different window (app + title):
+// Cross-window context stitcher: looks back over 24 captures in two hours.
+// Links the new capture to a capture from a different window (app + title):
 // a traceback in one Chrome tab and Gmail in another are different windows of one process.
 function stitch(type, app, text, previous, now = Date.now(), title = "") {
-  const recent = previous.filter((p) => p && now - p.time < 10 * 60000).slice(0, 5);
+  const recent = previous.filter((p) => p && now - p.time < 2 * 3600000).slice(0, 24);
   const elsewhere = (p) => p.app !== app || (p.title || "") !== title;
   if (["MESSAGE", "TEXT", "ARTICLE"].includes(type)) {
     const trace = recent.find((p) => p.type === "STACK_TRACE" && elsewhere(p));

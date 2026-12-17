@@ -9,6 +9,7 @@ process.env.LUCIA_USER_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lucia-smoke
 const { app, BrowserWindow } = require("electron");
 const assert = require("node:assert/strict");
 // Fixture windows must keep presenting frames even when Chromium thinks they are covered.
+app.disableHardwareAcceleration();
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 const lucia = require("../src/main/main");
@@ -30,6 +31,8 @@ async function page(html, title) {
   // A just-shown window can still be unpainted; give Chromium time to present real frames.
   win.webContents.invalidate();
   await delay(1500);
+  await win.webContents.capturePage().catch(() => win.webContents.invalidate());
+  await delay(250);
   return win;
 }
 
@@ -39,6 +42,12 @@ async function main() {
   await lucia.ready;
   const hud = lucia.hud;
   const agent = lucia.agent;
+  if (process.env.LUCIA_TEST_OCR) lucia.store.update({ ocr: process.env.LUCIA_TEST_OCR });
+  let clip = "";
+  agent.clipboard = { read: async () => [], readText: async () => clip, writeText: async text => { clip = text; } };
+  assert.equal(await lucia.worker.run("youtube"), "https://www.youtube.com/");
+  assert.equal(await lucia.worker.run("chrome"), "chrome://newtab/");
+  assert.equal(await lucia.worker.run("desktop"), "Desktop");
   hud.webContents.on("console-message", (e) => e.level === "error" && console.error("renderer:", e.message));
   const text = () => hud.webContents.executeJavaScript("document.querySelector('main').innerText");
   const waitFor = async (fn, label, ms = 20000) => {
@@ -72,15 +81,14 @@ api_key = "sk-proj-abcdefghijklmnop1234"</pre>`,
   const item = await agent.capture({ handle });
   assert.ok(item, "capture returned an item");
   assert.equal(item.type, "STACK_TRACE", "OCR text:\n" + item.text + "\n" + JSON.stringify(item.telemetry));
-  assert.ok(item.redacted.secrets >= 2, "secrets redacted");
+  assert.ok(item.redacted.secrets >= 2, "secrets redacted in test fixture: " + item.text);
   assert.doesNotMatch(item.text, /SampleOnly|abcdefghijklmnop/);
   assert.equal(editor.isFocused(), focusedBefore, "capture did not change the source window's focus");
   assert.ok(!hud.isFocused(), "Lucia did not take focus");
   await waitFor(async () => (await mode()).includes("capture"), "capture view");
   const body = await text();
-  assert.match(body, /Diagnose & fix/);
-  assert.match(body, /SECRETS? .*REDACTED/);
-  assert.match(body, /ROUTE STACK_TRACE/);
+  assert.equal(body.trim(), "Lucia");
+  assert.equal(await hud.webContents.executeJavaScript("document.querySelectorAll('nav button').length"), 5);
   ok("capture + OCR + routing + redaction", `${item.telemetry.ocr} ${item.telemetry.ocrMs}ms, total ${item.telemetry.totalMs}ms, wall ${Date.now() - t0}ms`);
   await shot("01-capture-stack-trace");
 
@@ -92,7 +100,7 @@ api_key = "sk-proj-abcdefghijklmnop1234"</pre>`,
   await shot("02-diagnose");
   await agent.act("patch");
   await waitFor(async () => (await mode()).startsWith("result"), "patch", 90000);
-  const patch = await require("electron").clipboard.readText();
+  const patch = await agent.clipboard.readText();
   assert.match(patch, /item\.get\("price"\)/, "grounded patch copied: " + patch);
   ok("patch copied", JSON.stringify(patch.split("\n")[0]));
 
@@ -110,6 +118,8 @@ api_key = "sk-proj-abcdefghijklmnop1234"</pre>`,
   const chat = await page(`<div>Slack · #checkout</div><p><b>Maya</b> 10:42 AM<br>Hey, checkout is failing for some users right now. Any idea what's going on?</p><p>Message #checkout</p>`, "Slack | checkout");
   const msg = await agent.capture({ handle: chat.getNativeWindowHandle().readUInt32LE() });
   assert.equal(msg.chips[0].id, "stitch", "stitch chip offered: " + JSON.stringify(msg.chips));
+  await agent.act("inspect");
+  await waitFor(async () => (await mode()).startsWith("inspect"), "capture details");
   assert.match(await text(), /Drafting a message about that KeyError/);
   ok("cross-window context stitcher");
   await shot("04-stitch");
@@ -126,16 +136,11 @@ api_key = "sk-proj-abcdefghijklmnop1234"</pre>`,
   await waitFor(async () => (await mode()).startsWith("review"), "event review");
   ok("meeting detected → calendar check → booking gate", mtg.facts.label);
 
-  // 9: table to CSV
+  // Table recognition and history
   const tablePage = await page(`<table cellpadding=8 style="font:20px Segoe UI"><tr><th>Plan</th><th>API limit</th><th>Price</th></tr><tr><td>Free</td><td>60/min</td><td>$0</td></tr><tr><td>Pro</td><td>600/min</td><td>$20</td></tr><tr><td>Team</td><td>3000/min</td><td>$99</td></tr></table>`, "Pricing - API limits");
   const tbl = await agent.capture({ handle: tablePage.getNativeWindowHandle().readUInt32LE() });
   assert.equal(tbl.type, "TABLE", "table routed: " + tbl.type + "\n" + tbl.text);
-  await agent.act("csv");
-  await waitFor(async () => (await mode()).startsWith("result"), "csv", 90000);
-  const csv = await require("electron").clipboard.readText();
-  assert.match(csv, /Plan,API limit,Price/);
-  ok("table → CSV on clipboard", JSON.stringify(csv.split("\r\n")[1]));
-  await shot("06-csv");
+  assert.deepEqual(tbl.chips.map(c => c.id), ["summarize", "explain", "pin"]);
 
   // 2: time machine
   agent.history("API limit table");
@@ -154,9 +159,13 @@ api_key = "sk-proj-abcdefghijklmnop1234"</pre>`,
   // 18: activity & undo
   await agent.act("activity");
   await waitFor(async () => (await mode()).startsWith("activity"), "activity");
-  assert.match(await text(), /Copied CSV/);
+  assert.match(await text(), /Copied code patch/);
   ok("activity trail with undo", (await hud.webContents.executeJavaScript("document.querySelectorAll('.log button').length")) + " undoable");
   await shot("09-activity");
+  const copied = lucia.store.audit.find(e => e.undo?.kind === "clipboard");
+  await agent.undo(copied.id);
+  assert.equal(clip, "");
+  ok("undo restores the test clipboard");
 
   // 12: pin
   agent.pin("pip install opencv-python", "Terminal patch");
@@ -173,6 +182,16 @@ api_key = "sk-proj-abcdefghijklmnop1234"</pre>`,
   assert.match(await text(), /Lucía[\s\S]*Isabel[\s\S]*Elena/);
   ok("settings with three voices");
   await shot("11-settings");
+
+  await hud.webContents.executeJavaScript(`document.querySelector(".palette").closest("details").open = true;
+    document.querySelector(".palette button:nth-child(2)").click();
+    document.querySelector(".palette").scrollIntoView();`);
+  assert.equal(await hud.webContents.executeJavaScript("JSON.parse(document.querySelector('main').dataset.optics).start"), "#123d60");
+  await shot("11-solid");
+  await hud.webContents.executeJavaScript(`document.querySelector("[name=end]").closest(".fields").querySelector("[type=checkbox]").click();`);
+  assert.equal(await hud.webContents.executeJavaScript("JSON.parse(document.querySelector('main').dataset.optics).gradient"), true);
+  await shot("11-gradient");
+  ok("solid and custom gradient previews");
 
   // 16: privacy blacklist
   const bank = await page(`<h1>HDFC NetBanking</h1><p>Account balance 1,20,000</p>`, "HDFC Bank - NetBanking");
@@ -207,7 +226,14 @@ api_key = "sk-proj-abcdefghijklmnop1234"</pre>`,
     await agent.confirm(agent.review.token);
     await delay(800);
     const values = await form.webContents.executeJavaScript("[...document.querySelectorAll('input')].map(i=>i.value)");
+    assert.deepEqual(values, ["Ana", "Rivera", "ana@example.com", "Team Lucia"]);
     ok("form filled", JSON.stringify(values));
+    const entry = lucia.store.audit.find(e => e.undo?.kind === "restoreForm");
+    await agent.undo(entry.id);
+    await agent.confirm(agent.review.token);
+    const cleared = await form.webContents.executeJavaScript("[...document.querySelectorAll('input')].map(i=>i.value)");
+    assert.deepEqual(cleared, ["", "", "", ""]);
+    ok("form undo");
   }
 
   console.log(`\nSmoke passed: ${results.length} checks. Screenshots in ${OUT}`);

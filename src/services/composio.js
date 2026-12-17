@@ -1,8 +1,8 @@
 "use strict";
-// Real-world follow-through via Composio (GitHub, Google Calendar, Google Sheets).
+// Real-world follow-through via Composio (GitHub, Google Calendar).
 // Every write is previewed in Lucia and only runs after the user presses Confirm.
 // Simulation mode shows exactly what would be sent without calling any service.
-const { createHash, randomUUID } = require("node:crypto");
+const { randomUUID } = require("node:crypto");
 const { addMinutes } = require("../core/meeting");
 
 const BASE = "https://backend.composio.dev/api";
@@ -73,7 +73,7 @@ async function freeBusy(settings, start, minutes, signal) {
   return { free: items.length === 0, events: items.map((e) => e.summary || "Busy") };
 }
 
-// plan.kind: issue | event | sheet | close | cancel
+// plan.kind: issue | event | close | cancel
 function preview(plan) {
   switch (plan.kind) {
     case "issue":
@@ -93,8 +93,6 @@ function preview(plan) {
           create_meeting_room: !!plan.email,
         },
       };
-    case "sheet":
-      return { slug: "GOOGLESHEETS_SPREADSHEETS_VALUES_APPEND", args: { spreadsheetId: plan.sheet, range: plan.range, values: plan.rows, valueInputOption: "USER_ENTERED", insertDataOption: "INSERT_ROWS" } };
     case "close":
       return { slug: "GITHUB_UPDATE_AN_ISSUE", args: { owner: plan.owner, repo: plan.repo, issue_number: plan.number, state: "closed", state_reason: "not_planned" } };
     case "cancel":
@@ -120,11 +118,6 @@ async function publish(settings, plan, signal) {
     const id = data?.id || data?.event?.id;
     if (!id) throw Error("Calendar did not confirm the event. Check your calendar before retrying.");
     return { text: `Booked “${plan.title}” · ${plan.label || plan.start}`, url: data.htmlLink, undo: { kind: "cancel", id } };
-  }
-  if (plan.kind === "sheet") {
-    const range = data?.updates?.updatedRange;
-    if (!range) throw Error("Sheets did not confirm where rows went. Check the sheet before retrying.");
-    return { text: `Appended ${plan.rows.length} rows to ${range}`, undo: null, digest: createHash("sha256").update(JSON.stringify(plan.rows)).digest("hex") };
   }
   if (plan.kind === "close") return { text: `Closed issue #${plan.number}` };
   if (plan.kind === "cancel") return { text: "Cancelled the calendar event." };

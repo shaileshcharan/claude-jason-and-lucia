@@ -1,0 +1,104 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { Agent } = require("../src/main/agent");
+const { redact } = require("../src/core/redact");
+
+function harness() {
+  const events = [], views = [], items = [];
+  const speaker = text => events.push("speech " + text);
+  speaker.stop = () => events.push("interrupt");
+  const agent = new Agent({
+    store: {
+      items, settings: { speak: true, block: [] },
+      addItem: item => items.unshift(item), log() {},
+    },
+    ui: { show: view => views.push(view), hide: () => events.push("hide") },
+    speaker,
+    isOwnWindow: () => false,
+    ears: {
+      start: () => { events.push("start"); return true; },
+      stop: () => events.push("stop"),
+      cancel: () => events.push("cancel"),
+    },
+    worker: {
+      async run(op) {
+        events.push(op);
+        if (op === "workspace") return { names: ["chrome tab - demo", "editor - team@example.com"] };
+        return { app: "editor", title: "project", handle: 10, ocr: {
+          backend: "Windows OCR", lines: [{ x: 12, y: 10, height: 12, text: "The release is tomorrow" }],
+        } };
+      },
+    },
+  });
+  return { agent, events, views, items };
+}
+
+test("capture and crop stay silent, including when speech is enabled", async () => {
+  const { agent, events, items } = harness();
+  await agent.capture({ handle: 10 });
+  await agent.crop({ x: 8, y: 8, width: 80, height: 30 });
+  assert.equal(items.length, 2);
+  assert.equal(items[0].area, true);
+  assert.ok(!events.some(e => e.startsWith("speech")));
+  agent.interrupt();
+  assert.equal(events.at(-1), "interrupt");
+});
+
+test("two taps start and two stop, a single tap during recording does not end it", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { agent, events } = harness();
+  const press = () => { agent.interrupt(); agent.onTap(10); };
+  press(); press();
+  const session = agent.listening.session;
+  press();
+  t.mock.timers.tick(18000);
+  assert.equal(agent.listening.session, session);
+  assert.ok(!events.includes("stop"));
+  press(); press();
+  assert.equal(events.filter(e => e === "stop").length, 1);
+  await agent.onHeard("Open Google Chrome and open YouTube, but don't play music", session);
+  assert.equal(agent.listening, null);
+  assert.ok(events.includes("youtube"));
+  assert.ok(!events.includes("chrome"));
+});
+
+test("cancel and session IDs prevent stale voice commands", async () => {
+  const { agent, events } = harness();
+  agent.toggleVoice();
+  const session = agent.listening.session;
+  agent.cancel();
+  agent.toggleVoice();
+  await agent.onHeard("Go to desktop", session);
+  assert.ok(!events.includes("desktop"));
+  await agent.onHeard("Go to desktop", agent.listening.session);
+  assert.deepEqual(events.slice(-2), ["desktop", "hide"]);
+});
+
+test("questions include earlier captures and redacted workspace titles", async () => {
+  const { agent, items } = harness();
+  await agent.capture({ handle: 10 });
+  items.push({ id: "earlier", app: "browser", time: Date.now() - 3600000, text: "Demo release is amber" });
+  let context;
+  agent.think = async (_, prompt) => { context = prompt; return "amber"; };
+  await agent.act("ask", { question: "What was the demo release?" });
+  assert.match(context, /Demo release is amber/);
+  assert.match(context, /chrome tab - demo/);
+  assert.doesNotMatch(context, /team@example/);
+});
+
+test("mask OCR-split keys, including whitespace inside quoted values", () => {
+  const result = redact('DB PASSWORD=SampleOnly123\napi_key = "sk-proj -abcdefghijk1mnop1234"');
+  assert.equal(result.secrets, 2);
+  assert.doesNotMatch(result.text, /SampleOnly|abcdefgh/);
+});
+
+test("a single press during speech stops playback without a second capture", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { agent, events } = harness();
+  agent.speaker.stop = () => { events.push("silenced"); return true; };
+  agent.interrupt();
+  agent.onTap(10);
+  t.mock.timers.tick(500);
+  assert.deepEqual(events, ["silenced"]);
+});

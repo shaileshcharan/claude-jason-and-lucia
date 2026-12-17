@@ -18,14 +18,14 @@ function luhn(digits) {
 // Order matters: the most specific patterns run first.
 const rules = [
   { kind: SECRET, label: "private key", re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g },
-  { kind: SECRET, label: "token", re: /\b(?:sk-(?:proj-|ant-)?|sk_live_|sk_test_|rk_live_|pk_live_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AIza|AKIA|ASIA|hf_|ya29\.|npm_)[A-Za-z0-9_\-]{10,}/g },
+  { kind: SECRET, label: "token", re: /\b(?:sk-[ \t]*(?:(?:proj|ant)[ \t]*-[ \t]*)?|sk_live_|sk_test_|rk_live_|pk_live_|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|AIza|AKIA|ASIA|hf_|ya29\.|npm_)[A-Za-z0-9_\-]{10,}/g },
   { kind: SECRET, label: "jwt", re: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{6,}/g },
   { kind: SECRET, label: "bearer", re: /\b(?:bearer|basic)\s+[A-Za-z0-9+/=._-]{12,}/gi },
   { kind: SECRET, label: "url credentials", re: /\b([a-z][a-z0-9+.-]*:\/\/)[^\s:/@]+:[^\s@/]+@/gi, keep: (m, scheme) => scheme + "[hidden]@" },
   {
     kind: SECRET,
     label: "assignment",
-    re: /(\b[\w.-]*(?:secret|token|passw(?:or)?d|pwd|api[_ -]?key|apikey|access[_ -]?key|auth(?:orization)?|private[_ -]?key|client[_ -]?secret|connection[_ -]?string|credential)s?[\w.-]*["']?\s*[:=]\s*)(["']?)[^\s"',;]{3,}\2/gi,
+    re: /(\b[\w.-]*(?:secret|token|passw(?:or)?d|pwd|api[_ -]?key|apikey|access[_ -]?key|auth(?:orization)?|private[_ -]?key|client[_ -]?secret|connection[_ -]?string|credential)s?[\w.-]*["']?\s*[:=]\s*)(?:"[^"\r\n]+"?|'[^'\r\n]+'?|[^\s"',;]{3,})/gi,
     keep: (m, prefix) => prefix + "[hidden]",
   },
   { kind: SECRET, label: "env", re: /^(\s*(?:export\s+)?[A-Z][A-Z0-9_]{2,}=)(?!\[hidden\])\S.*$/gm, keep: (m, prefix) => prefix + "[hidden]" },

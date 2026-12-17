@@ -1,6 +1,6 @@
 ﻿# Lucia Windows worker. One JSON request per stdin line, one JSON reply per stdout line.
 # Events (hotkey gestures) are written as {"event":...} lines by Desktop.cs.
-param([switch]$Check, [int]$HoldMs = 1000, [int]$FixturePid)
+param([switch]$Check, [int]$FixturePid)
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $root = Split-Path $PSScriptRoot -Parent
@@ -134,6 +134,41 @@ function Get-Target($request) {
 # ------------------------------------------------------------------ requests
 function Invoke-Request($request) {
     switch ($request.op) {
+        'workspace' {
+            $names = foreach ($window in [Desktop]::Windows()) {
+                try {
+                    $target = Get-Target @{ handle = $window.ToInt64(); block = $request.block }
+                    if ($target.blocked -or !$target.title -or $target.app -match '^(electron|Lucia|TextInputHost)$') { continue }
+                    "$($target.app) - $($target.title)"
+                    if ($target.app -match $script:browsers) {
+                        foreach ($tab in [Desktop]::TabNames($window)) {
+                            if (!$tab -or $tab -match $script:deny) { continue }
+                            $skip = $false
+                            foreach ($word in @($request.block)) {
+                                if ($word -and $tab.IndexOf($word, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $skip = $true }
+                            }
+                            if (!$skip) { "$($target.app) tab - $tab" }
+                        }
+                    }
+                } catch { continue }
+            }
+            return @{ names = @($names) }
+        }
+        'desktop' {
+            if (!$FixturePid) { (New-Object -ComObject Shell.Application).MinimizeAll() }
+            return 'Desktop'
+        }
+        { $_ -in 'chrome','youtube' } {
+            $url = if ($request.op -eq 'youtube') { 'https://www.youtube.com/' } else { 'chrome://newtab/' }
+            if (!$FixturePid) {
+                $chrome = @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA) |
+                    Where-Object { $_ } | ForEach-Object { Join-Path $_ 'Google\Chrome\Application\chrome.exe' } |
+                    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+                if (!$chrome) { throw 'Google Chrome is not installed in a standard location.' }
+                Start-Process -FilePath $chrome -ArgumentList $url
+            }
+            return $url
+        }
         'probe' {
             $sample = New-Object Drawing.Bitmap(620, 160)
             $g = [Drawing.Graphics]::FromImage($sample)
@@ -185,7 +220,6 @@ $refs = @('System.Drawing', 'System.Windows.Forms', 'System.Core',
     [Windows.Rect].Assembly.Location)
 Add-Type -Path (Join-Path $PSScriptRoot 'Desktop.cs') -ReferencedAssemblies $refs
 [void][Desktop]::SetProcessDpiAwarenessContext([IntPtr](-4))
-[Desktop]::HoldMs = $HoldMs
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime]
 $null = [Windows.Media.Ocr.OcrResult, Windows.Foundation, ContentType = WindowsRuntime]
 $script:engine = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]::TryCreateFromUserProfileLanguages()

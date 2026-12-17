@@ -31,7 +31,6 @@ const TASKS = {
   longer: "Rewrite the text with a little more detail, same tone. Output only the rewrite.",
   formal: "Rewrite the text in a more formal, professional tone. Output only the rewrite.",
   casual: "Rewrite the text in a friendlier, casual tone. Output only the rewrite.",
-  columns: 'Reconstruct the table or labelled chart as JSON {"rows": [[header...], [row...]]} with string cells. Use only values that are printed. Return {"rows": []} if there is no table.',
   grounded: "Using ONLY the documentation excerpt provided, explain the term in at most two lines. If the excerpt does not cover it, say so.",
 };
 
@@ -76,7 +75,7 @@ async function run(task, text, { signal, onToken, language, question, json = fal
     stream: !json,
     keep_alive: "30m",
     format: json ? "json" : undefined,
-    options: { temperature: 0.2, num_ctx: 6144, num_predict: task === "columns" || task === "issue" ? 900 : 380 },
+    options: { temperature: 0.2, num_ctx: 6144, num_predict: task === "issue" ? 900 : 380 },
     messages: [
       { role: "system", content: SYSTEM },
       {

@@ -35,7 +35,7 @@ VOICES = {
 # Puerto Rican Spanish pronounces her name [lu.ˈsi.a] (seseo: an "s", never "th"; stress on the í).
 # English phonemizers say "LOO-shuh", so the name is spliced in as fixed phonemes.
 NAME = re.compile(r"\bluc[ií]a\b", re.IGNORECASE)
-NAME_PHONEMES = "lusˈiːa"
+NAME_PHONEMES = "lusˈia"
 
 
 def phonemes(text):
@@ -96,7 +96,7 @@ def emit(event, **extra):
 
 
 def speak(ticket, request):
-    audio = Queue(maxsize=2)
+    audio = Queue()
 
     def produce():
         try:
@@ -117,11 +117,14 @@ def speak(ticket, request):
             break
         if item is None or ticket != generation:
             break
-        if not started:
-            emit("speaking")
-            started = True
-        samples, rate = item
-        sd.play(samples, rate)
+        with lock:
+            if ticket != generation:
+                break
+            samples, rate = item
+            sd.play(samples, rate)
+            if not started:
+                emit("speaking")
+                started = True
         sd.wait()
     if ticket == generation and started:
         emit("done")
@@ -139,7 +142,7 @@ def main():
         with lock:
             generation += 1
             ticket = generation
-        sd.stop()
+            sd.stop()
         if request.get("op") == "say" and request.get("text"):
             threading.Thread(target=speak, args=(ticket, request), daemon=True).start()
 

@@ -93,11 +93,9 @@ public static class Desktop {
     [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
     [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string name);
 
-    public static int HoldMs = 1000;
     static readonly KeyObserver observer = OnKey;
     static readonly BlockingCollection<string> events = new BlockingCollection<string>();
-    static readonly Stopwatch held = new Stopwatch();
-    static bool armed, cancelled, listening;
+    static bool armed, cancelled;
     static int modifiers;
     static IntPtr gestureWindow;
 
@@ -127,7 +125,6 @@ public static class Desktop {
             if (down) modifiers |= mask; else modifiers &= ~mask;
             // Any other key while modifiers are held (Ctrl+Shift+T, Ctrl+Shift+Space…) cancels the gesture.
             if (mask == 0 && modifiers != 0 && down) {
-                if (listening) { listening = false; Emit("release"); }
                 cancelled = true;
             }
             bool chord = (modifiers & 3) != 0 && (modifiers & 12) != 0;
@@ -135,12 +132,11 @@ public static class Desktop {
                 gestureWindow = GetForegroundWindow();
                 cancelled = Down(18) || Down(91) || Down(92) || Down(1) || Down(2);
                 armed = !cancelled;
-                held.Restart();
+                if (armed) Emit("interrupt");
             } else if (!chord && armed) {
                 armed = false;
-                if (listening) { listening = false; Emit("release"); }
-                else if (!cancelled) Emit("tap");
-                cancelled = true;
+                // A second chord can also be made by keeping one modifier down.
+                Emit(cancelled ? "discard" : "tap");
             }
             if (modifiers == 0) cancelled = false;
         }
@@ -159,9 +155,8 @@ public static class Desktop {
             using (var timer = new System.Windows.Forms.Timer()) {
                 timer.Interval = 20;
                 timer.Tick += (sender, args) => {
-                    if (!armed || cancelled || listening) return;
+                    if (!armed || cancelled) return;
                     if (Down(1) || Down(2)) { cancelled = true; return; }
-                    if (held.ElapsedMilliseconds >= HoldMs) { listening = true; Emit("hold"); }
                 };
                 timer.Start();
                 System.Windows.Forms.Application.Run();
@@ -170,6 +165,33 @@ public static class Desktop {
     }
 
     // ---------------------------------------------------------------- browser + forms
+    delegate bool WindowCallback(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr data);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern int GetWindowTextLength(IntPtr hwnd);
+
+    public static IntPtr[] Windows() {
+        var result = new List<IntPtr>();
+        EnumWindows((h, unused) => {
+            if (IsWindowVisible(h) && GetWindowTextLength(h) > 0) result.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        return result.ToArray();
+    }
+
+    // Inspect the browser tab strip without switching tabs or loading pages.
+    public static string[] TabNames(IntPtr window) {
+        var root = AutomationElement.FromHandle(window);
+        var names = new List<string>();
+        var strip = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Tab));
+        if (strip != null) {
+            foreach (AutomationElement tab in strip.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.TabItem))) {
+                names.Add(tab.Current.Name);
+            }
+        }
+        return names.ToArray();
+    }
+
     public static string BrowserInfo(IntPtr window) {
         var root = AutomationElement.FromHandle(window);
         var bar = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ToolBar));

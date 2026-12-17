@@ -2,14 +2,13 @@
 // Lucia's brain stem: capture → redact → route → chips, then follow-through actions.
 const { randomUUID } = require("node:crypto");
 const { reconstruct } = require("../core/layout");
-const { redact, badge } = require("../core/redact");
+const { redact } = require("../core/redact");
 const { route, ACTIONS } = require("../core/router");
 const { search, graph } = require("../core/memory");
 const { parseCommand } = require("../core/commands");
 const { diagnosis, terminalPatch } = require("../core/fastpath");
-const { announce, firstSentence } = require("../core/speech");
+const { firstSentence } = require("../core/speech");
 const { meeting } = require("../core/meeting");
-const tables = require("../core/table");
 const llm = require("../services/llm");
 const docs = require("../services/docs");
 const composio = require("../services/composio");
@@ -25,8 +24,6 @@ function describe(plan) {
       return { action: "GitHub issue", detail: `${plan.title} · ${plan.owner}/${plan.repo}` };
     case "event":
       return { action: "Calendar event", detail: `${plan.title} · ${plan.label}` };
-    case "sheet":
-      return { action: "Sheets append", detail: `${plan.rows.length} rows → ${plan.range}` };
     case "close":
       return { action: "Closed issue", detail: `#${plan.number} · ${plan.owner}/${plan.repo}` };
     case "cancel":
@@ -46,7 +43,7 @@ class Agent {
     this.review = null;
     this.busy = false;
     this.listening = null;
-    this.lastTap = { time: 0, handle: 0 };
+    this.tapTimer = null;
     this.session = Date.now();
     this.localUndo = new Map();
   }
@@ -68,54 +65,105 @@ class Agent {
   }
 
   // ------------------------------------------------------------------ gestures
-  async onTap(handle) {
-    if (this.settings.paused) return;
-    if (this.isOwnWindow(handle)) return this.ui.hide();
-    const now = Date.now();
-    const double = now - this.lastTap.time < 450 && this.lastTap.handle === handle;
-    this.lastTap = { time: now, handle };
-    if (double) return this.snip(handle);
-    return this.capture({ handle });
+  interrupt() {
+    this.interrupted = this.speaker.stop?.();
+    if (this.tapTimer) clearTimeout(this.tapTimer);
   }
 
-  async onHold(handle) {
-    if (this.settings.paused || this.isOwnWindow(handle)) return;
-    const signal = this.begin();
-    this.listening = { heard: null, handle };
-    this.ears.start(false);
-    this.ui.show({ mode: "listening", text: "Listening… release to send" });
-    this.capturing = this.capture({ handle, quiet: true, signal }).catch(() => null);
+  discardTap() {
+    clearTimeout(this.tapTimer);
+    this.tapTimer = null;
   }
 
-  onRelease() {
-    if (this.listening) this.ears.stop();
-  }
-
-  async listenFromButton() {
-    if (this.listening) return this.ears.stop();
-    this.begin();
-    this.listening = { heard: null };
-    this.capturing = Promise.resolve(this.current);
-    this.ears.start(true);
-    this.ui.show({ mode: "listening", text: "Listening… just speak" });
-  }
-
-  async onHeard(text) {
-    const pending = this.listening;
+  cancel() {
+    this.interrupt();
+    this.discardTap();
+    this.controller.abort();
+    if (this.listening) this.ears.cancel();
     this.listening = null;
-    if (!pending) return;
-    if (!text) {
-      this.ui.show({ mode: "error", text: "I didn't catch that. Hold Ctrl + Shift and try again." });
-      return;
+  }
+
+  onTap(handle) {
+    if (this.tapTimer) {
+      this.discardTap();
+      return this.toggleVoice(handle);
     }
-    await this.capturing;
+    const interrupted = this.interrupted;
+    if (!this.listening && !this.busy && !interrupted && !this.isOwnWindow(handle)) this.controller.abort();
+    this.tapTimer = setTimeout(() => {
+      this.tapTimer = null;
+      if (interrupted || this.listening || this.settings.paused || this.isOwnWindow(handle)) return;
+      this.capture({ handle });
+    }, 460);
+  }
+
+  toggleVoice(handle) {
+    this.discardTap();
+    this.speaker.stop?.();
+    if (this.listening) {
+      if (this.listening.stopping) return;
+      this.listening.stopping = true;
+      this.ears.stop();
+      return this.ui.show({ mode: "scanning" });
+    }
+    const signal = this.begin();
+    const session = randomUUID();
+    if (!this.ears.start(session)) return this.ui.show({ mode: "error", text: "Microphone still loading. Try again shortly." });
+    const active = !this.settings.paused && !this.isOwnWindow(handle);
+    if (!active) this.current = null;
+    this.listening = { session, signal, capture: active ? this.capture({ handle, quiet: true, signal }) : Promise.resolve(null) };
+    this.ui.show({ mode: "listening" });
+  }
+
+  async onHeard(text, session) {
+    const pending = this.listening;
+    if (!pending || session !== pending.session || pending.signal.aborted) return;
+    this.listening = null;
+    if (!text) {
+      this.begin();
+      return this.ui.show({ mode: "error", text: "I didn’t catch that. Double-tap Ctrl + Shift to try again." });
+    }
     const command = parseCommand(text);
-    this.ui.toast(`“${text}”`);
-    return this.command(command, text);
+    try {
+      if (!["chrome", "youtube", "desktop", "workspace", "dismiss", "search"].includes(command.action)) {
+        const item = await pending.capture;
+        if (pending.signal.aborted) return;
+        if (!item && !TWEAKS.has(command.action) && !["ask", "snip"].includes(command.action))
+          return this.ui.show({ mode: "error", text: "No readable screen. Try an unblocked window or a region." });
+      }
+      return await this.command(command, text);
+    } catch (error) {
+      if (!pending.signal.aborted) this.ui.show({ mode: "error", text: error.message });
+    }
+  }
+
+  async workspace() {
+    const { names } = await this.worker.run("workspace", { block: this.settings.block });
+    return [...new Set(names.map(name => redact(name).text))].join("\n");
   }
 
   async command(command, heard = "") {
-    const map = { reply: "reply", diagnose: "diagnose", patch: "patch", issue: "issue", tasks: "tasks", explain: "explain", docs: "docs", calendar: "calendar", book: "book", fill: "fill", csv: "csv", json: "json", pin: "pin", copy: "copy", read: "read", summarize: "summarize", snip: "snip" };
+    const signal = this.controller.signal;
+    if (["chrome", "youtube", "desktop"].includes(command.action)) {
+      const label = { chrome: "Google Chrome", youtube: "YouTube", desktop: "Desktop" }[command.action];
+      await this.worker.run(command.action);
+      this.store.log("Opened " + label);
+      if (signal.aborted) return;
+      if (command.action === "desktop") return this.ui.hide();
+      this.showCapture();
+      return this.say("Opening " + label + ".");
+    }
+    if (command.action === "workspace") {
+      if (this.settings.paused) return this.ui.show({ mode: "error", text: "Screen access is paused." });
+      const names = await this.workspace();
+      if (!signal.aborted) this.output("workspace", names || "No accessible windows.", { title: "Apps and tabs", spoken: "Here are the windows I can see.", logged: true });
+      return;
+    }
+    if (command.action === "screen" && this.current) {
+      const { app, title, text } = this.current;
+      return this.output("screen", text, { title: title || app, spoken: app + ". " + firstSentence(text), logged: true });
+    }
+    const map = { reply: "reply", diagnose: "diagnose", patch: "patch", issue: "issue", tasks: "tasks", explain: "explain", docs: "docs", calendar: "calendar", book: "book", fill: "fill", pin: "pin", copy: "copy", read: "read", summarize: "summarize", snip: "snip" };
     if (command.action === "none") return this.showCapture();
     if (command.action === "dismiss") return this.ui.hide();
     if (command.action === "search") return this.history(command.query);
@@ -128,6 +176,10 @@ class Agent {
   // ------------------------------------------------------------------ capture
   async capture({ handle, area = null, quiet = false, signal = null }) {
     signal = signal || this.begin();
+    if (this.settings.paused) return null;
+    this.speaker.stop?.();
+    this.current = null;
+    if (!area) this.source = null;
     const started = performance.now();
     if (!quiet) this.ui.show({ mode: "scanning", text: area ? "Reading region…" : "Reading window…" }, { atCursor: !area });
     const request = { handle, area, ocr: this.settings.ocr, block: this.settings.block };
@@ -137,15 +189,14 @@ class Agent {
       data = await this.worker.run("capture", request);
     } catch (error) {
       if (signal.aborted) return null;
-      this.ui.show({ mode: "error", text: error.message });
+      if (!quiet) this.ui.show({ mode: "error", text: error.message });
       return null;
     }
-    if (signal.aborted && !quiet) return null;
+    if (signal.aborted) return null;
     if (data.blocked) {
       this.store.log("Privacy shield", data.reason);
       if (!quiet) {
         this.ui.show({ mode: "blocked", text: data.reason, app: data.app });
-        this.say("Privacy shield is on. I skipped that window.");
       }
       return null;
     }
@@ -155,12 +206,13 @@ class Agent {
       if (!quiet) this.ui.show({ mode: "error", text: "No readable text here. Try a window with visible text, or snip a region." });
       return null;
     }
-    const routed = route(shield.text, data.app, this.store.items, data.title || "");
+    const title = redact(data.title || "").text;
+    const routed = route(shield.text, data.app, this.store.items, title);
     const item = {
       id: randomUUID(),
       time: Date.now(),
       app: data.app,
-      title: data.title || "",
+      title,
       text: shield.text,
       area: !!area,
       redacted: { secrets: shield.secrets, pii: shield.pii },
@@ -177,12 +229,10 @@ class Agent {
     delete item.routeMs;
     this.store.addItem(item);
     this.current = item;
-    this.result = null;
-    const { ocr, ...info } = data;
-    this.source = { ...info, id: item.id };
+    if (!quiet) this.result = null;
+    this.source = { handle: data.handle, stamp: data.stamp, id: item.id };
     if (!quiet) {
       this.showCapture();
-      if (this.settings.announce) this.say(announce(item));
     }
     return item;
   }
@@ -198,9 +248,6 @@ class Agent {
       chips: item.chips,
       link: item.link,
       facts: item.facts,
-      badge: badge(item.redacted || {}),
-      telemetry: item.telemetry,
-      confidence: item.confidence,
       time: item.time,
     };
   }
@@ -212,8 +259,9 @@ class Agent {
 
   async snip(handle) {
     const signal = this.begin();
+    this.speaker.stop?.();
     try {
-      const target = await this.worker.run("target", { handle: handle || this.source?.handle, block: this.settings.block });
+      const target = await this.worker.run("target", { handle, block: this.settings.block });
       if (signal.aborted) return;
       if (target.blocked) return this.ui.show({ mode: "blocked", text: target.reason });
       this.source = { ...target, id: null };
@@ -274,6 +322,9 @@ class Agent {
 
   // ------------------------------------------------------------------ actions
   async act(action, options = {}) {
+    if (action === "voice" && !this.busy) return this.toggleVoice();
+    if (this.listening) return;
+    this.discardTap();
     if (this.busy && !["back", "history", "graph", "activity", "settings"].includes(action)) return;
     const signal = this.begin();
     const item = this.current;
@@ -293,16 +344,17 @@ class Agent {
           const found = this.store.items.find((i) => i.id === options.id);
           if (found) {
             this.current = found;
+            if (this.source?.id !== found.id) this.source = null;
             this.result = null;
+            return this.act("inspect");
           }
           return await this.showCapture();
         }
         case "inspect":
           return item && this.ui.show({ mode: "inspect", item: this.view(), text: item.text, all: Object.entries(ACTIONS).map(([id, label]) => ({ id, label })) });
-        case "voice":
-          return await this.listenFromButton();
         case "snip":
-          return await this.snip(this.source?.handle);
+          if (!this.settings.paused) return await this.snip();
+          return this.ui.show({ mode: "error", text: "Capture is paused." });
         case "copy-result":
           await this.copy(options.text, options.label || "Copied result");
           return await this.ui.toast("Copied to clipboard");
@@ -311,8 +363,24 @@ class Agent {
         case "speak":
           return await this.say(options.text, true);
       }
-      if (!item) return await this.ui.show({ mode: "welcome" });
-      const text = item.text;
+      if (action === "ask") {
+        const previous = this.store.items.filter(i => i.id !== item?.id);
+        const matches = search(previous, options.question).slice(0, 6);
+        const recent = previous.slice(0, 24).filter(i => Date.now() - i.time < 7200000);
+        const context = new Map();
+        for (const i of [...matches, ...recent]) {
+          const snippet = i.snippet || i.text.slice(0, 240);
+          if (!context.has(snippet)) context.set(snippet, i.app + " · " + snippet);
+          if (context.size === 14) break;
+        }
+        const windows = this.settings.paused ? "" : await this.workspace().catch(() => "");
+        if (signal.aborted) return;
+        const prompt = ["Active window", item?.text.slice(0, 5600) || "Unavailable",
+          "Open window and tab titles", windows.slice(0, 1800), "Earlier captures", ...context.values()].join("\n");
+        return this.output("ask", await this.think("ask", prompt, { question: options.question, title: options.question }), { title: options.question });
+      }
+      if (!item && !this.result) return await this.ui.show({ mode: "welcome" });
+      const text = item?.text || this.result.text;
 
       switch (action) {
         case "diagnose": {
@@ -386,19 +454,6 @@ class Agent {
           const context = earlier ? `Earlier error captured in ${earlier.app}:\n${earlier.text.slice(-3500)}\n\nCurrent thread:` : "";
           return await this.output("stitch", await this.think("stitch", text, { extra: context }));
         }
-        case "csv":
-        case "json": {
-          const rows = await this.rows(text, signal);
-          const value = action === "csv" ? tables.csv(rows) : JSON.stringify(tables.json(rows), null, 2);
-          await this.copy(value, action === "csv" ? "Copied CSV" : "Copied JSON");
-          return await this.output(action, value, { spoken: `${rows.length} rows copied as ${action.toUpperCase()}.`, mono: true, logged: true });
-        }
-        case "sheets": {
-          if (!options.sheet) return await this.ui.show({ mode: "sheets", sheet: this.settings.sheet, range: this.settings.range, simulate: this.settings.simulate }, { focus: true });
-          const rows = await this.rows(text, signal);
-          this.store.update({ sheet: options.sheet, range: options.range });
-          return await this.gate({ kind: "sheet", sheet: options.sheet, range: options.range, rows }, `Append ${rows.length} rows to Google Sheets`, tables.csv(rows));
-        }
         case "docs": {
           const term = options.term || docs.term(text);
           this.ui.show({ mode: "working", action, title: `Fetching docs · ${term}`, text: "" });
@@ -419,8 +474,6 @@ class Agent {
           return await this.pin(this.result?.text || text, ACTIONS[this.result?.action] || item.label);
         case "read":
           return await this.say(this.result?.text || text, true);
-        case "ask":
-          return await this.output("ask", await this.think("ask", text, { question: options.question, title: options.question }), { title: options.question });
         default: {
           if (TWEAKS.has(action)) {
             const base = this.result?.text || text;
@@ -437,20 +490,8 @@ class Agent {
     }
   }
 
-  async rows(text, signal) {
-    try {
-      const rows = tables.table(text);
-      if (tables.regular(rows)) return rows;
-    } catch {}
-    this.ui.show({ mode: "working", action: "csv", title: "Rebuilding the table…", text: "" });
-    const answer = await llm.run("columns", text, { signal, json: true });
-    const rows = (answer.rows || []).map((r) => r.map(String));
-    if (rows.length < 2) throw Error("No reliable table here. Snip just the table.");
-    return rows;
-  }
-
   async fill() {
-    if (!this.source) throw Error("Capture the form first.");
+    if (!this.source || this.source.id !== this.current?.id) throw Error("Capture the form first.");
     const profile = Object.fromEntries(Object.entries(this.settings.profile || {}).filter(([, v]) => v));
     if (!Object.keys(profile).length) {
       this.ui.show({ mode: "settings", settings: this.publicSettings(), open: "profile", note: "Add your profile once — Lucia fills forms from it." }, { focus: true });

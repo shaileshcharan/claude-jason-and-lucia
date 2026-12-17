@@ -20,11 +20,17 @@ function hex(color, alpha) {
 }
 
 function paint(ctx, width, height, primary) {
-  const base = ctx.createLinearGradient(0, 0, width, height);
+  const radians = ((settings.angle ?? 125) - 90) * Math.PI / 180;
+  const x = Math.cos(radians), y = Math.sin(radians);
+  const radius = (width * Math.abs(x) + height * Math.abs(y)) / 2;
+  const base = ctx.createLinearGradient(width / 2 - radius * x, height / 2 - radius * y, width / 2 + radius * x, height / 2 + radius * y);
   if (primary) {
     base.addColorStop(0, "#fde6f1");
     base.addColorStop(0.55, "#eedcff");
     base.addColorStop(1, "#ffe0d5");
+  } else if (settings.start) {
+    base.addColorStop(0, settings.start);
+    base.addColorStop(1, settings.gradient ? settings.end : settings.start);
   } else {
     base.addColorStop(0, "#2a2136");
     base.addColorStop(0.55, "#17131f");
@@ -32,7 +38,7 @@ function paint(ctx, width, height, primary) {
   }
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, width, height);
-  if (!primary) {
+  if (!primary && !settings.start) {
     // Lucia's ribbon glows faintly through the glass from the top-left and bottom-right.
     const a = ctx.createRadialGradient(width * 0.08, -height * 0.2, 0, width * 0.08, -height * 0.2, width * 0.5);
     a.addColorStop(0, hex(settings.tint || "#b65cd6", 0.42));
@@ -43,6 +49,11 @@ function paint(ctx, width, height, primary) {
     b.addColorStop(0, "#f0443a33");
     b.addColorStop(1, "#f0443a00");
     ctx.fillStyle = b;
+    ctx.fillRect(0, 0, width, height);
+  }
+  if (!primary && settings.start) {
+    // Preserve contrast when a very bright custom color is selected.
+    ctx.fillStyle = "#0b07174d";
     ctx.fillRect(0, 0, width, height);
   }
 }

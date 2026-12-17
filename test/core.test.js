@@ -5,11 +5,9 @@ const { redact, badge } = require("../src/core/redact");
 const { route } = require("../src/core/router");
 const { meeting } = require("../src/core/meeting");
 const { search, graph, timeWindow } = require("../src/core/memory");
-const { table, csv, json, regular } = require("../src/core/table");
 const { parseCommand } = require("../src/core/commands");
 const { diagnosis, terminalPatch } = require("../src/core/fastpath");
 const { reconstruct } = require("../src/core/layout");
-const { announce } = require("../src/core/speech");
 const composio = require("../src/services/composio");
 const docs = require("../src/services/docs");
 const llm = require("../src/services/llm");
@@ -62,8 +60,7 @@ test("cross-window stitcher links a message to a recent crash", () => {
   assert.equal(r.type, "MESSAGE");
   assert.equal(r.chips[0].id, "stitch");
   assert.match(r.link.banner, /KeyError/);
-  assert.equal(announce(r).includes("KeyError"), true);
-  const stale = { ...crash, time: Date.now() - 30 * 60000 };
+  const stale = { ...crash, time: Date.now() - 121 * 60000 };
   assert.equal(route("Hey team, any idea?\nReply", "slack", [stale]).link, null);
 });
 
@@ -104,17 +101,20 @@ test("concept graph links related captures", () => {
   assert.ok(!g.edges.some((e) => e.a === "c" || e.b === "c"));
 });
 
-test("table ripper builds safe CSV and JSON", () => {
-  const rows = table("Item\tQty\tPrice\nApples\t3\t$4.50\n=HYPERLINK(1)\t1\t-2");
-  assert.ok(regular(rows));
-  const out = csv(rows);
-  assert.match(out, /'=HYPERLINK/);
-  assert.match(out, /,-2$/);
-  assert.deepEqual(json(rows)[0], { Item: "Apples", Qty: "3", Price: "$4.50" });
-  assert.throws(() => table("just words"));
+test("desktop voice actions use complete requests", () => {
+  for (const text of ["Open YouTube", "Open Google Chrome and open YT", "Open You Tube in Chrome, but don't play any music."]) {
+    assert.equal(parseCommand(text).action, "youtube");
+  }
+  assert.equal(parseCommand("Lucía, open Chrome").action, "chrome");
+  assert.equal(parseCommand("Go to desktop.").action, "desktop");
+  assert.equal(parseCommand("What tabs are open?").action, "workspace");
+  assert.equal(parseCommand("What's on my screen?").action, "screen");
+  for (const text of ["don't open YouTube", "open Chrome and then close it", "open YouTube and play music", "open Chrome https://example.org"]) {
+    assert.equal(parseCommand(text).action, "ask");
+  }
 });
 
-test("hold-to-whisper commands", () => {
+test("voice commands", () => {
   assert.deepEqual(parseCommand("Translate to Telugu"), { action: "translate", language: "Telugu" });
   assert.deepEqual(parseCommand("Hey Lucía, make it shorter."), { action: "shorter" });
   assert.equal(parseCommand("summarize this").action, "summarize");

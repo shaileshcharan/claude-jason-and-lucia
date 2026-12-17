@@ -9,20 +9,16 @@ const DEFAULTS = {
   voice: "Lucía",
   speed: 1.0,
   speak: true,
-  announce: true,
   glass: "frosted",
   optics: {},
   ocr: "Auto",
   model: "llama3.1:8b",
-  holdMs: 1000,
   block: [],
   profile: {},
   composioKey: "",
   composioUser: "",
   simulate: true,
   repo: "Sanjyit-S/jason-and-lucia",
-  sheet: "",
-  range: "Sheet1",
   launchAtLogin: false,
   paused: false,
 };
@@ -37,7 +33,7 @@ class Store {
         const raw = fs.readFileSync(this.file);
         const json = crypto.isEncryptionAvailable() ? crypto.decryptString(raw) : raw.toString("utf8");
         const data = JSON.parse(json);
-        this.db = { items: data.items || [], audit: data.audit || [], settings: { ...DEFAULTS, ...(data.settings || {}) } };
+        this.db = { items: data.items || [], audit: data.audit || [], settings: { ...DEFAULTS, ...Object.fromEntries(Object.entries(data.settings || {}).filter(([key]) => Object.hasOwn(DEFAULTS, key))) } };
       }
     } catch (error) {
       console.error("Memory unreadable, starting fresh:", error.message);
@@ -70,7 +66,7 @@ class Store {
   }
   addItem(item) {
     this.db.items.unshift(item);
-    this.db.items = this.db.items.slice(0, 1500);
+    this.db.items = this.db.items.slice(0, 3000);
     this.save();
   }
   log(action, detail = "", undo = null) {
